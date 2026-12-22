@@ -92,7 +92,13 @@ pub async fn run(app: &App, args: Args) -> Result<()> {
     };
     let (events, mut inbox) = unbounded_channel();
     let keys = Keyring::load_or_create(&app.home.relay_identity(), None)?;
-    let settings = Settings { listen, admission: admission.clone(), keys, tls: tls.clone() };
+    let settings = Settings {
+        listen,
+        admission: admission.clone(),
+        keys,
+        tls: tls.clone(),
+        stats: Some(app.home.relay_stats()),
+    };
     let relay = Relay::bind(settings, events).await.map_err(|error| {
         fail(format!("{error:#}"))
             .fix(format!(
@@ -200,6 +206,11 @@ fn show(app: &App, event: Event) {
                 ),
             };
             ui.event("sos", details, Mark::Attack, &text);
+        }
+        Event::Defended { name, total } => {
+            let details = json!({ "name": name, "defended": total });
+            let text = format!("{name} has rules that stop the attack, number {total} so far");
+            ui.event("defended", details, Mark::Done, &text);
         }
         Event::Refused { address, reason } => {
             let details = json!({ "address": address, "reason": reason });

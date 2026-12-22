@@ -30,12 +30,14 @@ pub enum Kind {
     CardNumber,
     PrivateIp,
     VisitorIp,
+    UserName,
     InternalHost,
+    SiteName,
     RandomToken,
 }
 
 impl Kind {
-    const ALL: [Kind; 12] = [
+    const ALL: [Kind; 14] = [
         Kind::ApiKey,
         Kind::BearerToken,
         Kind::PrivateKey,
@@ -46,7 +48,9 @@ impl Kind {
         Kind::CardNumber,
         Kind::PrivateIp,
         Kind::VisitorIp,
+        Kind::UserName,
         Kind::InternalHost,
+        Kind::SiteName,
         Kind::RandomToken,
     ];
 
@@ -62,7 +66,9 @@ impl Kind {
             Kind::CardNumber => "card_number",
             Kind::PrivateIp => "private_ip",
             Kind::VisitorIp => "visitor_ip",
+            Kind::UserName => "user_name",
             Kind::InternalHost => "internal_host",
+            Kind::SiteName => "site_name",
             Kind::RandomToken => "random_token",
         }
     }
@@ -88,7 +94,8 @@ impl Kind {
 
     /// Numbered kinds keep equal values recognisable as equal.
     fn is_numbered(self) -> bool {
-        matches!(self, Kind::Email | Kind::PrivateIp | Kind::VisitorIp | Kind::InternalHost)
+        use Kind::*;
+        matches!(self, Email | PrivateIp | VisitorIp | UserName | InternalHost | SiteName)
     }
 }
 
@@ -141,9 +148,15 @@ impl Redactor {
         let already_done = value.as_str().starts_with('[')
             || (captures[0][..value.start() - whole.start()].ends_with('[')
                 && Kind::is_placeholder(value.as_str()));
-        let ordinary_word = kind == Kind::BearerToken
-            && value.as_str().bytes().all(|b| b.is_ascii_lowercase())
-            && !captures[0].to_ascii_lowercase().starts_with("bearer");
+        let ordinary_word = match kind {
+            Kind::BearerToken => {
+                value.as_str().bytes().all(|b| b.is_ascii_lowercase())
+                    && !captures[0].to_ascii_lowercase().starts_with("bearer")
+            }
+            // `for invalid user admin` names someone who does not exist.
+            Kind::UserName => matches!(value.as_str(), "-" | "root" | "invalid"),
+            _ => false,
+        };
         if already_done || ordinary_word {
             return whole.as_str().to_owned();
         }
@@ -221,7 +234,7 @@ impl Redactor {
 }
 
 static PATTERNS: LazyLock<Vec<(Kind, Regex)>> = LazyLock::new(|| {
-    let rules: [(Kind, &str); 13] = [
+    let rules: [(Kind, &str); 18] = [
         (
             Kind::PrivateKey,
             r"-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----.*?(?:-----END [A-Z0-9 ]*PRIVATE KEY-----|$)",
@@ -263,6 +276,34 @@ static PATTERNS: LazyLock<Vec<(Kind, Regex)>> = LazyLock::new(|| {
         (
             Kind::InternalHost,
             r"(?i)\b[a-z0-9][a-z0-9-]*(?:\.[a-z0-9-]+)*\.(?:internal|intranet|local|localdomain|lan|corp|home\.arpa)\b",
+        ),
+        // The machine in a line from syslog.
+        (
+            Kind::InternalHost,
+            r"^(?:<\d+>)?(?:[A-Z][a-z]{2} [ \d]\d [\d:]{8}|\d{4}-\d\d-\d\dT\S+) (?P<v>[\w.-]+) [\w./-]+(?:\(\S+\))?\[\d+\]:",
+        ),
+        // The website that was visited: in a referer, in fields such as `host`,
+        // and in front of the address when Apache writes one log for many sites.
+        (
+            Kind::SiteName,
+            concat!(
+                r#"(?i)(?:"(?:[a-z]{3,10} )?https?://|(?:^|[\s,{"'])["']?(?:[\w-]*host(?:[_-]?name)?|"#,
+                r#"server(?:[_-]?name)?|[\w-]*domain|zone[_-]?name|authority|sni)["']?\s*[:=]\s*\[?["']?)"#,
+                r#"(?P<v>(?:[a-z0-9_-]+\.)+[a-z][a-z0-9-]+)(?::\d{1,5})?(?:["'\s,;/?}\]]|$)"#,
+            ),
+        ),
+        (
+            Kind::SiteName,
+            r"(?i)^(?P<v>(?:[a-z0-9_-]+\.)+[a-z][a-z0-9-]+)(?::\d{1,5})? \[?[0-9a-z_.:]+\]? \S+ \S+ \[",
+        ),
+        // People: who logged in with a password from the web server, or with ssh.
+        (Kind::UserName, r"^\S+ \S+ (?P<v>\S+) \[\d\d/[A-Z][a-z]{2}/\d{4}:"),
+        (
+            Kind::UserName,
+            concat!(
+                r#"(?i)(?:\b(?:accepted|failed) [\w/-]+ for |\bauthenticating user | user=|"#,
+                r#""(?:remote_?user|user_?(?:id|name))"\s*:\s*")(?P<v>[^\s"(\[]+)"#,
+            ),
         ),
         // Password reset and magic links carry their secret in the path.
         (
@@ -430,6 +471,47 @@ mod tests {
         assert_eq!(redact("peer fd7a:115c:a1e0::5 up"), "peer [PRIVATE_IP_1] up");
         assert_eq!(redact("host db-1.prod.internal down"), "host [INTERNAL_HOST_1] down");
         assert_eq!(redact("card 4111 1111 1111 1111 declined"), "card [CARD_NUMBER] declined");
+    }
+
+    #[test]
+    fn the_site_and_its_people_stay_anonymous() {
+        let request = r#"[22/Dec/2026:11:12:03 +0000] "GET / HTTP/1.1" 200 12"#;
+        for (line, expected) in [
+            (
+                format!(r#"203.0.113.7 - bob {request} "https://shop.example.com/a?b" "curl/8.0""#),
+                format!(
+                    r#"203.0.113.7 - [USER_NAME_1] {request} "https://[SITE_NAME_1]/a?b" "curl/8.0""#
+                ),
+            ),
+            (
+                format!(r#"shop.example.com:443 203.0.113.7 - - {request}"#),
+                format!(r#"[SITE_NAME_1]:443 203.0.113.7 - - {request}"#),
+            ),
+            (
+                r#"client: 203.0.113.7, server: example.com, request: "GET / HTTP/1.1", host: "example.com""#.into(),
+                r#"client: 203.0.113.7, server: [SITE_NAME_1], request: "GET / HTTP/1.1", host: "[SITE_NAME_1]""#.into(),
+            ),
+            (
+                r#"{"ClientRequestHost":"www.example.com:443","headers":{"Referer":["https://example.com"]},"user_id":"bob"}"#.into(),
+                r#"{"ClientRequestHost":"[SITE_NAME_1]:443","headers":{"Referer":["https://[SITE_NAME_2]"]},"user_id":"[USER_NAME_1]"}"#.into(),
+            ),
+            (
+                "Dec 22 11:12:03 web-01 sshd[812]: Failed password for bob from 203.0.113.7 port 5".into(),
+                "Dec 22 11:12:03 [INTERNAL_HOST_1] sshd[812]: Failed password for [USER_NAME_1] from 203.0.113.7 port 5".into(),
+            ),
+        ] {
+            assert_eq!(redact(&line), expected);
+            assert_eq!(redact(&expected), expected);
+        }
+        for line in [
+            "Dec 22 11:12:03 [INTERNAL_HOST_1] sshd[8]: Failed password for root from 203.0.113.7",
+            "Dec 22 11:12:03 [INTERNAL_HOST_1] sshd[8]: Failed password for invalid user admin",
+            r#"203.0.113.7 - - [22/Dec/2026:11:12:03 +0000] "GET /?url=http://evil.example/x.sh HTTP/1.1""#,
+            r#"2026/12/22 11:12:03 [error] 7#7: *1 open() "/var/www/index.html" failed"#,
+            r#"{"server":"nginx","host":"203.0.113.7","status":200}"#,
+        ] {
+            assert_eq!(redact(line), line);
+        }
     }
 
     #[test]

@@ -168,15 +168,18 @@ fn last_error(log: &str) -> Failure {
     }
 }
 
+/// The same command again, without what this process has taken care of. A new
+/// secret from `--private` arrives like any other one, out of sight.
 fn background_args(args: impl Iterator<Item = OsString>) -> Vec<OsString> {
     let mut kept = Vec::new();
     let mut args = args;
     while let Some(arg) = args.next() {
         let text = arg.to_string_lossy();
-        if text == "--secret" {
-            args.next();
-        } else if text != "--background" && !text.starts_with("--secret=") {
-            kept.push(arg);
+        match text.as_ref() {
+            "--secret" => _ = args.next(),
+            "--background" | "--private" => {}
+            text if text.starts_with("--secret=") => {}
+            _ => kept.push(arg),
         }
     }
     kept
@@ -322,6 +325,8 @@ mod tests {
         assert_eq!(kept, ["join", "192.0.2.1", "--watch"]);
         let kept = background_args(["relay", "--secret=cav_x"].into_iter().map(OsString::from));
         assert_eq!(kept, ["relay"]);
+        let kept = background_args(["join", "--private"].into_iter().map(OsString::from));
+        assert_eq!(kept, ["join"], "the new secret is in the environment");
     }
 
     #[test]

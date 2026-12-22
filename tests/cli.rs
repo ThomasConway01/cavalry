@@ -196,10 +196,12 @@ fn the_preview_is_what_would_be_shared() {
     assert_eq!(bundle["schema"], "cavalry/incident/v1");
     assert_eq!(bundle["stack"][0], "nginx");
     assert!(bundle["redactions"].as_object().is_some_and(|kinds| kinds.contains_key("visitor_ip")));
+    let name = bundle["node"].as_str().unwrap();
+    assert!(name.starts_with("node-") && name.len() == 9, "strangers could read it: {name}");
     let raw = std::fs::read_to_string(&log).unwrap();
     let email = raw.split_whitespace().find_map(|w| w.split("email=").nth(1)).unwrap();
     assert!(!String::from_utf8(output.stdout).unwrap().contains(email), "{email} leaked");
-    assert!(!node.dir.path().join("home").exists(), "nothing is stored");
+    assert_eq!(node.json(&["review"]).0, 1, "nothing is stored");
 }
 
 #[test]
@@ -238,7 +240,6 @@ fn problems_have_stable_exit_codes() {
     let calm = node.write("calm.log", "");
     let calm = calm.to_str().unwrap();
     for (args, code, part) in [
-        (vec!["join", "--engine", "rules"], 2, "Join which swarm"),
         (vec!["join", "127.0.0.1:1", "--engine", "rules"], 4, "Could not reach the relay"),
         (vec!["sos", "--log", "missing.log"], 1, "Could not read missing.log"),
         (vec!["review"], 1, "no incident"),

@@ -5,9 +5,11 @@ use std::net::SocketAddr;
 use std::sync::Arc;
 use std::time::Duration;
 
+use cavalry::attack::Family;
 use cavalry::bundle::Trigger;
 use cavalry::consensus::{self, Standing};
 use cavalry::crypto::{Keyring, NodeId, Secret};
+use cavalry::defence::{Response, respond};
 use cavalry::engine::Engine;
 use cavalry::helper::{Event, Helper};
 use cavalry::link::{Address, Card, KnownRelays, Link, Member, OpenError};
@@ -15,10 +17,12 @@ use cavalry::logs::analyze::{Context, analyze};
 use cavalry::logs::detect::{Alarm, Thresholds};
 use cavalry::logs::synthetic::{INJECTION, STUFFING, attack_log};
 use cavalry::proposal::Role;
-use cavalry::relay::{Admission, Relay, Settings};
+use cavalry::relay::{self, Admission, Relay, Settings};
 use cavalry::rescue::{Limits, Outcome, call_for_help};
 use cavalry::safety::Guardrails;
 use cavalry::watch::{self, Source};
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::net::TcpStream;
 use tokio::sync::mpsc::{UnboundedReceiver, unbounded_channel};
 use tokio::task::JoinHandle;
 use tokio::time::timeout;
@@ -34,10 +38,18 @@ fn keys(secret: Option<&Secret>) -> Keyring {
 }
 
 async fn relay(admission: Admission, listen: SocketAddr) -> (Address, JoinHandle<()>) {
-    let settings = Settings { listen, admission, keys: keys(None), tls: None };
-    let relay = Relay::bind(settings, unbounded_channel().0).await.unwrap();
+    let settings = Settings { listen, admission, keys: keys(None), tls: None, stats: None };
+    let (address, relay, _) = relay_with(settings).await;
+    (address, relay)
+}
+
+async fn relay_with(
+    settings: Settings,
+) -> (Address, JoinHandle<()>, UnboundedReceiver<relay::Event>) {
+    let (events, receiver) = unbounded_channel();
+    let relay = Relay::bind(settings, events).await.unwrap();
     let address = relay.address().unwrap().to_string().parse().unwrap();
-    (address, tokio::spawn(relay.run()))
+    (address, tokio::spawn(relay.run()), receiver)
 }
 
 fn local() -> SocketAddr {
@@ -45,7 +57,14 @@ fn local() -> SocketAddr {
 }
 
 fn member(address: &Address, name: &str, keys: Keyring) -> Member {
-    Member { address: address.clone(), keys: Arc::new(keys), name: name.into(), known: None }
+    Member {
+        address: address.clone(),
+        keys: Arc::new(keys),
+        name: name.into(),
+        known: None,
+        may_share: false,
+        may_count: true,
+    }
 }
 
 fn helper(
@@ -74,14 +93,30 @@ async fn victim(address: &Address, keys: &Keyring) -> Result<Link, OpenError> {
     Link::open(address, keys, &Card { name: "web-01".into(), helper: None }, None).await
 }
 
+fn context(trigger: Trigger) -> Context {
+    Context { node: "web-01".into(), trigger, stack: vec!["nginx".into()], note: None }
+}
+
+/// Everything `cavalry sos` does after it has read the log.
+async fn defend(member: &Member, log: &str, trigger: Trigger) -> Response {
+    let analysis = analyze(log);
+    let incident = analysis.bundle(context(trigger), 90).unwrap();
+    let rails = Guardrails::default();
+    respond(&analysis, incident, Some(member), &rails, LIMITS, |_, _| true).await.unwrap()
+}
+
+/// Reads one page from the relay, the way a browser does.
+async fn browse(address: &Address, path: &str) -> String {
+    let mut stream = TcpStream::connect((&*address.host, address.port)).await.unwrap();
+    let request = format!("GET {path} HTTP/1.1\r\nHost: relay\r\n\r\n");
+    stream.write_all(request.as_bytes()).await.unwrap();
+    let mut answer = String::new();
+    stream.read_to_string(&mut answer).await.unwrap();
+    answer
+}
+
 async fn sos(address: &Address, keys: &Keyring, log: &str) -> Outcome {
-    let context = Context {
-        node: "web-01".into(),
-        trigger: Trigger::Simulation,
-        stack: vec!["nginx".into()],
-        note: None,
-    };
-    let incident = analyze(log).bundle(context, 90).unwrap();
+    let incident = analyze(log).bundle(context(Trigger::Simulation), 90).unwrap();
     let mut link = victim(address, keys).await.map_err(anyhow::Error::from).unwrap();
     call_for_help(&mut link, keys, &incident, LIMITS, |_, _| true).await.unwrap()
 }
@@ -180,9 +215,100 @@ async fn only_members_get_in() {
     let wrong = keys(Some(&Secret::generate().unwrap()));
     assert!(why(victim(&address, &wrong).await).contains("secret is missing or wrong"));
     assert!(why(victim(&address, &keys(None)).await).contains("secret is missing or wrong"));
+}
 
+#[tokio::test]
+async fn nothing_goes_to_strangers_without_a_yes() {
     let (address, _relay) = relay(Admission::Open, local()).await;
-    assert!(why(victim(&address, &keys(None)).await).contains("needs a swarm secret"));
+    let mut helpers = Vec::new();
+    for name in ["stranger-1", "stranger-2"] {
+        let (task, mut events) = helper(&address, name, keys(None));
+        connected(&mut events).await;
+        helpers.push((task, events));
+    }
+    let link = victim(&address, &keys(None)).await.ok().unwrap();
+    assert!(link.welcome.public && link.welcome.helpers == 2);
+    drop(link);
+
+    let log = attack_log(30);
+    let mut node = member(&address, "web-01", keys(None));
+    let response = defend(&node, &log, Trigger::Manual).await;
+    assert!(response.problem.unwrap().to_string().contains("Nothing was sent"));
+    assert!(response.report.helpers.is_empty() && !response.report.plan.rules.is_empty());
+    for (_, events) in &mut helpers {
+        assert!(events.try_recv().is_err(), "nobody heard about it");
+    }
+
+    node.may_share = true;
+    let response = defend(&node, &log, Trigger::Manual).await;
+    assert!(response.problem.is_none());
+    assert_eq!(response.report.helpers.len(), 2);
+    assert!(!response.report.plan.agreed().is_empty());
+}
+
+#[tokio::test]
+async fn defended_attacks_are_counted() {
+    let dir = tempfile::tempdir().unwrap();
+    let stats = Some(dir.path().join("relay-stats.json"));
+    let settings = |keys| Settings {
+        listen: local(),
+        admission: Admission::Open,
+        keys,
+        tls: None,
+        stats: stats.clone(),
+    };
+    let (address, first, mut told) = relay_with(settings(keys(None))).await;
+    let mut helpers = Vec::new();
+    for name in ["gpu-box", "mac-studio"] {
+        let (task, mut events) = helper(&address, name, keys(None));
+        connected(&mut events).await;
+        helpers.push((task, events));
+    }
+    let total = async |address| {
+        let page = browse(address, "/stats").await;
+        assert!(page.contains("Access-Control-Allow-Origin: *"), "{page}");
+        let report: serde_json::Value =
+            serde_json::from_str(page.split("\r\n\r\n").nth(1).unwrap()).unwrap();
+        report["total"].as_u64().unwrap()
+    };
+    assert_eq!(total(&address).await, 0);
+
+    let log = attack_log(60);
+    let mut quiet = member(&address, "quiet", keys(None));
+    (quiet.may_share, quiet.may_count) = (true, false);
+    defend(&quiet, &log, Trigger::Manual).await;
+    let node = Member { name: "web-01".into(), may_count: true, ..quiet };
+    defend(&node, &log, Trigger::Simulation).await;
+    assert_eq!(total(&address).await, 0, "a simulation is not an attack");
+    let report = defend(&node, &log, Trigger::Watch).await.report;
+    assert!(report.plan.agreed.attack_hits > 0);
+    let defended = async {
+        loop {
+            if let relay::Event::Defended { name, total } = told.recv().await.unwrap() {
+                return (name, total);
+            }
+        }
+    };
+    let defended = timeout(Duration::from_secs(5), defended).await.unwrap();
+    assert_eq!(defended, ("web-01".to_owned(), 1));
+    assert_eq!(total(&address).await, 1);
+
+    first.abort();
+    let _ = first.await;
+    let (address, _second, _) = relay_with(settings(keys(None))).await;
+    assert_eq!(total(&address).await, 1, "a restart does not reset it");
+    let page = browse(&address, "/stats").await;
+    assert_eq!(report.plan.findings[0].class.family(), Family::Credential);
+    assert!(page.contains(r#""credential":1"#), "{page}");
+}
+
+#[tokio::test]
+async fn a_private_relay_keeps_its_count_to_itself() {
+    let secret = Secret::generate().unwrap();
+    let (address, _relay) = relay(Admission::Swarm(secret.swarm()), local()).await;
+    assert!(browse(&address, "/stats").await.starts_with("HTTP/1.1 404"));
+    assert!(browse(&address, "/health").await.starts_with("HTTP/1.1 200"));
+    assert!(browse(&address, "/").await.contains("<title>Cavalry"));
 }
 
 #[tokio::test]

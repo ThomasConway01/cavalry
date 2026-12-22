@@ -12,6 +12,7 @@
 //! keys. Messages are then signed but not encrypted, so that relay is trusted.
 
 use std::fmt;
+#[cfg(feature = "cli")]
 use std::path::Path;
 use std::str::FromStr;
 
@@ -24,8 +25,6 @@ use ring::rand::{SecureRandom, SystemRandom};
 use ring::signature::{ED25519, Ed25519KeyPair, KeyPair, UnparsedPublicKey};
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
-
-use crate::home;
 
 /// An Ed25519 public key.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -103,6 +102,8 @@ pub enum Purpose {
     Rules,
     /// A mitigation proposal.
     Proposal,
+    /// A relay remembers a place without writing down where it is.
+    Tag,
 }
 
 impl Purpose {
@@ -114,6 +115,7 @@ impl Purpose {
             Purpose::Incident => "cavalry/v1/incident",
             Purpose::Rules => "cavalry/v1/rules",
             Purpose::Proposal => "cavalry/v1/proposal",
+            Purpose::Tag => "cavalry/v1/tag",
         }
     }
 
@@ -340,22 +342,34 @@ impl Keyring {
         Ok(Keyring { identity: SigningKey::from_seed(&random_bytes()?), secret })
     }
 
+    /// A seed for a new node key, as text that can be stored.
+    pub fn new_seed() -> Result<String> {
+        random_hex::<32>()
+    }
+
+    pub fn from_seed(seed: &str, secret: Option<Secret>) -> Result<Self> {
+        let seed: [u8; 32] = HEXLOWER_PERMISSIVE
+            .decode(seed.trim().as_bytes())
+            .ok()
+            .and_then(|bytes| bytes.try_into().ok())
+            .context("a node key is 64 hex characters")?;
+        Ok(Keyring { identity: SigningKey::from_seed(&seed), secret })
+    }
+
     /// Loads the node key at `path`, creating it on first use.
+    #[cfg(feature = "cli")]
     pub fn load_or_create(path: &Path, secret: Option<Secret>) -> Result<Self> {
-        let seed: [u8; 32] = match std::fs::read_to_string(path) {
-            Ok(text) => HEXLOWER_PERMISSIVE
-                .decode(text.trim().as_bytes())
-                .ok()
-                .and_then(|b| b.try_into().ok())
-                .with_context(|| format!("{} is not a valid node key", path.display()))?,
+        let seed = match std::fs::read_to_string(path) {
+            Ok(seed) => seed,
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-                let seed = random_bytes()?;
-                home::write_private(path, HEXLOWER.encode(&seed).as_bytes())?;
+                let seed = Self::new_seed()?;
+                crate::home::write_private(path, seed.as_bytes())?;
                 seed
             }
             Err(e) => return Err(e).with_context(|| format!("could not read {}", path.display())),
         };
-        Ok(Keyring { identity: SigningKey::from_seed(&seed), secret })
+        Self::from_seed(&seed, secret)
+            .with_context(|| format!("{} is not a valid node key", path.display()))
     }
 
     pub fn id(&self) -> NodeId {
@@ -364,6 +378,12 @@ impl Keyring {
 
     pub fn secret(&self) -> Option<&Secret> {
         self.secret.as_ref()
+    }
+
+    /// A short name for something that only this key can make again.
+    pub fn tag(&self, text: &str) -> String {
+        let signature = self.identity.sign(Purpose::Tag, text);
+        HEXLOWER.encode(&digest(&SHA256, signature.as_bytes()).as_ref()[..8])
     }
 
     /// Signs a value that everyone may read.
@@ -504,6 +524,14 @@ mod tests {
             assert!(bad.parse::<Secret>().is_err(), "{bad}");
         }
         assert!(!format!("{secret:?}").contains(&text[4..12]));
+    }
+
+    #[test]
+    fn tags_mean_nothing_to_others() {
+        let (alice, bob) = swarm();
+        assert_eq!(alice.tag("203.0.113.7"), alice.tag("203.0.113.7"));
+        assert_ne!(alice.tag("203.0.113.7"), alice.tag("203.0.113.8"));
+        assert_ne!(alice.tag("203.0.113.7"), bob.tag("203.0.113.7"));
     }
 
     #[test]

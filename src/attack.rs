@@ -29,6 +29,31 @@ pub enum AttackClass {
 
 use AttackClass::*;
 
+/// All that a relay ever learns about an attack it helped to stop.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Family {
+    Credential,
+    Injection,
+    Traversal,
+    /// Something else, or a private swarm that keeps it to itself.
+    Other,
+}
+
+impl Family {
+    pub const ALL: [Family; 4] =
+        [Family::Credential, Family::Injection, Family::Traversal, Family::Other];
+
+    pub fn slug(self) -> &'static str {
+        match self {
+            Family::Credential => "credential",
+            Family::Injection => "injection",
+            Family::Traversal => "traversal",
+            Family::Other => "other",
+        }
+    }
+}
+
 impl AttackClass {
     pub const ALL: [AttackClass; 10] = [
         SqlInjection,
@@ -74,6 +99,16 @@ impl AttackClass {
             Scanner => "vulnerability scanning",
             Flood => "request flood",
             PromptInjection => "prompt injection in logs",
+        }
+    }
+
+    /// The group a public relay counts this class in.
+    pub fn family(self) -> Family {
+        match self {
+            CredentialStuffing | BruteForce => Family::Credential,
+            SqlInjection | Xss | CommandInjection | PromptInjection => Family::Injection,
+            PathTraversal | SensitiveFileProbe => Family::Traversal,
+            Scanner | Flood => Family::Other,
         }
     }
 

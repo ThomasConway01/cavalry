@@ -24,6 +24,7 @@ use crate::watch::{self, Event, Settings, Source};
 #[derive(clap::Args)]
 #[command(after_help = "Examples:
   cavalry watch                           logs in the usual places
+  cavalry watch --public                  call the public swarm, if you have none
   cavalry watch --background              keep watching after you log out
   docker logs --follow web | cavalry watch --log -
 
@@ -128,10 +129,18 @@ pub fn prepare(
 
 pub async fn run(app: &App, args: Args) -> Result<()> {
     let ui = &app.ui;
-    let member = app.member(&args.swarm)?;
-    let prepared =
-        prepare(app, &args.watch, member.clone(), app.node_name(args.swarm.name.as_deref())?)?;
+    let question =
+        "When an attack starts, ask the public swarm? Strangers can read the redacted log";
+    let member = app.ask_before_sharing(app.member(&args.swarm)?, &args.swarm, question)?;
+    let node = match &member {
+        Some(member) => member.name.clone(),
+        None => app.node_name(args.swarm.name.as_deref()),
+    };
+    let prepared = prepare(app, &args.watch, member.clone(), node)?;
     if args.background && !background::is_detached() {
+        if let Some(member) = &member {
+            app.remember(member)?;
+        }
         let secret = member.as_ref().and_then(|m| m.keys.secret());
         let record = background::launch(&app.home, "watch", secret)?;
         return super::background::announce(app, &record);
@@ -148,7 +157,7 @@ pub async fn run(app: &App, args: Args) -> Result<()> {
             ui.row("Swarm", count(helpers, "helper is ready", "helpers are ready"));
             app.check_privacy(member);
         }
-        None => ui.row("Swarm", "none, this machine will make plans alone. See `cavalry join`"),
+        None => ui.row("Swarm", "none, this machine will make plans alone. See `--public`"),
     }
     ui.blank();
     let _running = background::ready(&app.home, &format!("watches {}", prepared.logs()))?;

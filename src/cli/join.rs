@@ -23,14 +23,15 @@ use crate::ui::{Mark, command};
 
 #[derive(clap::Args)]
 #[command(after_help = "Examples:
-  cavalry join 192.168.1.10 --secret cav_...
-  cavalry join                            the same swarm as last time
+  cavalry join                            the swarm of last time, or the public one
+  cavalry join --private                  start a swarm for your own machines
+  cavalry join --secret cav_...           join that swarm with another machine
   cavalry join --watch --background       help others, and call them when attacked
 
 Helpers only read redacted logs and send back typed proposals. They cannot run
 anything on the machine they help, and nobody can run anything on yours.")]
 pub struct Args {
-    /// Where the swarm meets [default: the relay of the last join]
+    /// Where the swarm meets [default: the relay of the last join, or relay.cavalry.run]
     #[arg(env = "CAVALRY_RELAY", value_name = "ADDRESS")]
     relay: Option<Address>,
     /// The secret of the swarm [default: the one of the last join]
@@ -39,6 +40,12 @@ pub struct Args {
     /// The name other people see [default: the name of this machine]
     #[arg(long, value_name = "NAME")]
     name: Option<String>,
+    /// Start a private swarm, which only machines with its new secret can join
+    #[arg(long, conflicts_with_all = ["secret", "public"])]
+    private: bool,
+    /// Join the public swarm. With --watch, strangers can read your redacted logs
+    #[arg(long)]
+    public: bool,
     #[command(flatten)]
     engine: EngineArgs,
     /// Also watch the logs of this machine, and call for help when needed
@@ -54,9 +61,15 @@ pub struct Args {
 pub async fn run(app: &App, args: Args) -> Result<()> {
     let ui = &app.ui;
     ui.title("Cavalry join", "help others with this machine");
-    let had_secret = args.secret.is_some() || app.saved_swarm()?.secret.is_some();
-    let swarm = SwarmArgs { relay: args.relay, secret: args.secret, name: args.name };
-    let member = app.member_to_be(&swarm)?;
+    let swarm =
+        SwarmArgs { relay: args.relay, secret: args.secret, name: args.name, public: args.public };
+    let mut member = app.member_to_be(&swarm, args.private)?;
+    let mut caller = None;
+    if args.watch {
+        let question = "When this machine is attacked, may strangers read its redacted log?";
+        caller = app.ask_before_sharing(Some(member.clone()), &swarm, question)?;
+        member.may_share = caller.as_ref().is_some_and(|caller| caller.may_share);
+    }
     let prepared = prepare(app, &args.engine).await?;
     ui.row("Relay", &member.address);
     // A wrong secret should show up here, not in the log of a hidden process,
@@ -66,7 +79,9 @@ pub async fn run(app: &App, args: Args) -> Result<()> {
         app.remember(&member)?;
         app.check_privacy(&member);
     }
-    if !had_secret && let Some(secret) = member.keys.secret() {
+    if args.private
+        && let Some(secret) = member.keys.secret()
+    {
         ui.blank();
         ui.text("This is a new swarm. On your other machines, run");
         ui.blank();
@@ -74,9 +89,7 @@ pub async fn run(app: &App, args: Args) -> Result<()> {
     }
 
     let watcher = match args.watch {
-        true => {
-            Some(watch::prepare(app, &args.watch_args, Some(member.clone()), member.name.clone())?)
-        }
+        true => Some(watch::prepare(app, &args.watch_args, caller, member.name.clone())?),
         false => None,
     };
     if args.background && !background::is_detached() {

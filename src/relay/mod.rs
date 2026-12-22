@@ -3,7 +3,15 @@
 //! cannot read incidents or proposals of a swarm that uses a secret.
 
 pub mod core;
-mod http;
-pub mod server;
+pub mod hub;
+pub mod pages;
+pub mod stats;
 
-pub use server::{Admission, Event, Relay, Settings, config};
+#[cfg(feature = "cli")]
+mod http;
+#[cfg(feature = "cli")]
+mod server;
+
+pub use hub::{Admission, Event};
+#[cfg(feature = "cli")]
+pub use server::{Relay, Settings, config};

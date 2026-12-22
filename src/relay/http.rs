@@ -8,35 +8,14 @@ use anyhow::{Context, Result, bail};
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 use tokio_tungstenite::tungstenite::handshake::derive_accept_key;
 
+use super::pages::Page;
 use crate::safety::is_private;
 
 const MAX_HEAD: usize = 8 << 10;
 
-const HTML: &str = "text/html; charset=utf-8";
-const TEXT: &str = "text/plain; charset=utf-8";
-const JSON: &str = "application/json";
-
-/// What a relay shows to browsers and agents.
-const PAGES: [(&str, &str, &str); 6] = [
-    ("/", HTML, include_str!("../../site/index.html")),
-    ("/llms.txt", TEXT, include_str!("../../llms.txt")),
-    ("/install.sh", TEXT, include_str!("../../site/install.sh")),
-    ("/install.ps1", TEXT, include_str!("../../site/install.ps1")),
-    (
-        "/schemas/incident-bundle.schema.json",
-        JSON,
-        include_str!("../../schemas/incident-bundle.schema.json"),
-    ),
-    (
-        "/schemas/mitigation-proposal.schema.json",
-        JSON,
-        include_str!("../../schemas/mitigation-proposal.schema.json"),
-    ),
-];
-
 pub struct Request {
-    method: String,
-    path: String,
+    pub method: String,
+    pub path: String,
     headers: Vec<(String, String)>,
 }
 
@@ -88,14 +67,12 @@ impl Request {
         self.header("sec-websocket-key").filter(|_| self.method == "GET" && upgrade && version)
     }
 
-    /// The address to count connections by. Only a proxy on a private address
-    /// may name another one. `None` means a private network without a proxy.
-    pub fn client(&self, socket: IpAddr) -> Option<IpAddr> {
-        if !is_private(socket) {
-            return Some(socket);
-        }
-        let forwarded = self.header("x-forwarded-for")?;
-        forwarded.rsplit(',').next()?.trim().parse().ok()
+    /// Where the request comes from. Only a proxy on a private address may name
+    /// another address than its own.
+    pub fn client(&self, socket: IpAddr) -> IpAddr {
+        let forwarded = self.header("x-forwarded-for").filter(|_| is_private(socket));
+        let last = forwarded.and_then(|list| list.rsplit(',').next()?.trim().parse().ok());
+        last.unwrap_or(socket)
     }
 }
 
@@ -106,45 +83,25 @@ pub fn accept(key: &str) -> String {
     )
 }
 
-pub async fn refuse<S: AsyncWrite + Unpin>(stream: &mut S, status: &str) -> Result<()> {
-    write(stream, status, "text/plain; charset=utf-8", status, true).await
-}
-
-pub async fn answer<S: AsyncWrite + Unpin>(stream: &mut S, request: &Request) -> Result<()> {
-    let send_body = match request.method.as_str() {
-        "GET" => true,
-        "HEAD" => false,
-        _ => return refuse(stream, "405 Method Not Allowed").await,
-    };
-    if request.path == "/health" {
-        let health = format!(r#"{{"status":"ok","version":"{}"}}"#, env!("CARGO_PKG_VERSION"));
-        return write(stream, "200 OK", JSON, &health, send_body).await;
-    }
-    match PAGES.iter().find(|(path, ..)| *path == request.path) {
-        Some((_, kind, body)) => write(stream, "200 OK", kind, body, send_body).await,
-        None => refuse(stream, "404 Not Found").await,
-    }
-}
-
-async fn write<S: AsyncWrite + Unpin>(
+pub async fn answer<S: AsyncWrite + Unpin>(
     stream: &mut S,
-    status: &str,
-    kind: &str,
-    body: &str,
-    send_body: bool,
+    request: &Request,
+    page: &Page,
 ) -> Result<()> {
-    let head = format!(
-        "HTTP/1.1 {status}\r\nContent-Type: {kind}\r\nContent-Length: {}\r\nConnection: close\r\n\
-         Cache-Control: public, max-age=300\r\nX-Content-Type-Options: nosniff\r\n\
-         Referrer-Policy: no-referrer\r\nX-Frame-Options: DENY\r\n\
-         Content-Security-Policy: default-src 'none'; style-src 'unsafe-inline'; img-src data:; \
-         base-uri 'none'; form-action 'none'; frame-ancestors 'none'\r\n\r\n",
-        body.len()
+    let mut head = format!(
+        "HTTP/1.1 {}\r\nContent-Type: {}\r\nContent-Length: {}\r\nConnection: close\r\n",
+        page.status,
+        page.kind,
+        page.body.len()
     );
-    stream.write_all(head.as_bytes()).await?;
-    if send_body {
-        stream.write_all(body.as_bytes()).await?;
+    for (name, value) in page.headers {
+        head += &format!("{name}: {value}\r\n");
     }
+    head += "\r\n";
+    if request.method != "HEAD" {
+        head += &page.body;
+    }
+    stream.write_all(head.as_bytes()).await?;
     stream.shutdown().await?;
     Ok(())
 }
@@ -159,7 +116,9 @@ mod tests {
 
     async fn get(text: &str) -> String {
         let mut out = Vec::new();
-        answer(&mut out, &parse(text).await.unwrap().0).await.unwrap();
+        let (request, _) = parse(text).await.unwrap();
+        let page = Page::find(&request.method, &request.path, || None);
+        answer(&mut out, &request, &page).await.unwrap();
         String::from_utf8(out).unwrap()
     }
 
@@ -179,7 +138,7 @@ mod tests {
     async fn browsers_get_a_page() {
         let page = get("GET /?utm=x HTTP/1.1\r\n\r\n").await;
         assert!(page.starts_with("HTTP/1.1 200 OK") && page.contains("<title>Cavalry"));
-        assert!(get("GET /health HTTP/1.1\r\n\r\n").await.contains(r#""status":"ok""#));
+        assert!(page.contains("\r\nX-Frame-Options: DENY\r\n"));
         assert!(get("GET /install.sh HTTP/1.1\r\n\r\n").await.contains("\r\n\r\n#!/bin/sh"));
         assert!(get("GET /../../etc/passwd HTTP/1.1\r\n\r\n").await.starts_with("HTTP/1.1 404"));
         assert!(get("POST / HTTP/1.1\r\n\r\n").await.starts_with("HTTP/1.1 405"));
@@ -198,9 +157,9 @@ mod tests {
         let head = "GET / HTTP/1.1\r\nX-Forwarded-For: 1.1.1.1, 203.0.113.9\r\n\r\n";
         let (request, _) = parse(head).await.unwrap();
         let ip = |text: &str| text.parse::<IpAddr>().unwrap();
-        assert_eq!(request.client(ip("10.0.0.2")), Some(ip("203.0.113.9")));
-        assert_eq!(request.client(ip("198.51.100.1")), Some(ip("198.51.100.1")));
+        assert_eq!(request.client(ip("10.0.0.2")), ip("203.0.113.9"));
+        assert_eq!(request.client(ip("198.51.100.1")), ip("198.51.100.1"));
         let (plain, _) = parse("GET / HTTP/1.1\r\n\r\n").await.unwrap();
-        assert_eq!(plain.client(ip("192.168.1.5")), None);
+        assert_eq!(plain.client(ip("192.168.1.5")), ip("192.168.1.5"));
     }
 }

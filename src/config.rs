@@ -28,6 +28,9 @@ pub struct Config {
     #[serde(deserialize_with = "networks")]
     pub never_block: Vec<IpNet>,
     pub notifications: bool,
+    /// Whether a relay may count the attacks that were stopped here. It learns
+    /// nothing about them, and in the public swarm only the kind.
+    pub count_defended: bool,
     /// The main nginx configuration, when it is in an unusual place.
     pub nginx_conf: Option<PathBuf>,
     pub thresholds: Thresholds,
@@ -42,6 +45,7 @@ impl Default for Config {
             logs: Vec::new(),
             never_block: Vec::new(),
             notifications: true,
+            count_defended: true,
             nginx_conf: None,
             thresholds: Thresholds::default(),
         }
@@ -92,6 +96,9 @@ fn networks<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Vec<IpNet>, D:
 pub struct Swarm {
     pub relay: Option<String>,
     pub secret: Option<Secret>,
+    /// The person agreed to share redacted logs with the public swarm.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub shares_logs: bool,
 }
 
 impl Swarm {
@@ -131,6 +138,7 @@ mod tests {
             logs = ["/var/log/nginx/access.log"]
             never_block = ["198.51.100.4", "203.0.113.0/28"]
             notifications = false
+            count_defended = false
 
             [thresholds]
             auth_failures = 50
@@ -155,11 +163,15 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("swarm.json");
         assert_eq!(Swarm::load(&path).unwrap(), Swarm::default());
-        let swarm = Swarm {
-            relay: Some("wss://cavalry.run".into()),
+        let private = Swarm {
+            relay: Some("wss://relay.cavalry.run".into()),
             secret: Some(Secret::generate().unwrap()),
+            shares_logs: false,
         };
-        swarm.save(&path).unwrap();
-        assert_eq!(Swarm::load(&path).unwrap(), swarm);
+        let public = Swarm { secret: None, shares_logs: true, ..private.clone() };
+        for swarm in [private, public] {
+            swarm.save(&path).unwrap();
+            assert_eq!(Swarm::load(&path).unwrap(), swarm);
+        }
     }
 }
