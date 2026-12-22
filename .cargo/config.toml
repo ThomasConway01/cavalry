@@ -1,0 +1,4 @@
+# Written by Thomas Conway
+# Makes cavalry.exe run on a fresh Windows, without the Visual C++ runtime.
+[target.'cfg(all(windows, target_env = "msvc"))']
+rustflags = ["-C", "target-feature=+crt-static"]

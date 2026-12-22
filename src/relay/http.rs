@@ -12,6 +12,28 @@ use crate::safety::is_private;
 
 const MAX_HEAD: usize = 8 << 10;
 
+const HTML: &str = "text/html; charset=utf-8";
+const TEXT: &str = "text/plain; charset=utf-8";
+const JSON: &str = "application/json";
+
+/// What a relay shows to browsers and agents.
+const PAGES: [(&str, &str, &str); 6] = [
+    ("/", HTML, include_str!("../../site/index.html")),
+    ("/llms.txt", TEXT, include_str!("../../llms.txt")),
+    ("/install.sh", TEXT, include_str!("../../site/install.sh")),
+    ("/install.ps1", TEXT, include_str!("../../site/install.ps1")),
+    (
+        "/schemas/incident-bundle.schema.json",
+        JSON,
+        include_str!("../../schemas/incident-bundle.schema.json"),
+    ),
+    (
+        "/schemas/mitigation-proposal.schema.json",
+        JSON,
+        include_str!("../../schemas/mitigation-proposal.schema.json"),
+    ),
+];
+
 pub struct Request {
     method: String,
     path: String,
@@ -89,25 +111,19 @@ pub async fn refuse<S: AsyncWrite + Unpin>(stream: &mut S, status: &str) -> Resu
 }
 
 pub async fn answer<S: AsyncWrite + Unpin>(stream: &mut S, request: &Request) -> Result<()> {
-    const HTML: &str = "text/html; charset=utf-8";
-    const TEXT: &str = "text/plain; charset=utf-8";
-    const JSON: &str = "application/json";
     let send_body = match request.method.as_str() {
         "GET" => true,
         "HEAD" => false,
         _ => return refuse(stream, "405 Method Not Allowed").await,
     };
-    let health = format!(r#"{{"status":"ok","version":"{}"}}"#, env!("CARGO_PKG_VERSION"));
-    let (kind, body) = match request.path.as_str() {
-        "/" | "/index.html" => (HTML, include_str!("../../site/index.html")),
-        "/health" => (JSON, health.as_str()),
-        "/llms.txt" => (TEXT, include_str!("../../llms.txt")),
-        "/schemas/mitigation-proposal.schema.json" => {
-            (JSON, include_str!("../../schemas/mitigation-proposal.schema.json"))
-        }
-        _ => return refuse(stream, "404 Not Found").await,
-    };
-    write(stream, "200 OK", kind, body, send_body).await
+    if request.path == "/health" {
+        let health = format!(r#"{{"status":"ok","version":"{}"}}"#, env!("CARGO_PKG_VERSION"));
+        return write(stream, "200 OK", JSON, &health, send_body).await;
+    }
+    match PAGES.iter().find(|(path, ..)| *path == request.path) {
+        Some((_, kind, body)) => write(stream, "200 OK", kind, body, send_body).await,
+        None => refuse(stream, "404 Not Found").await,
+    }
 }
 
 async fn write<S: AsyncWrite + Unpin>(
@@ -164,6 +180,7 @@ mod tests {
         let page = get("GET /?utm=x HTTP/1.1\r\n\r\n").await;
         assert!(page.starts_with("HTTP/1.1 200 OK") && page.contains("<title>Cavalry"));
         assert!(get("GET /health HTTP/1.1\r\n\r\n").await.contains(r#""status":"ok""#));
+        assert!(get("GET /install.sh HTTP/1.1\r\n\r\n").await.contains("\r\n\r\n#!/bin/sh"));
         assert!(get("GET /../../etc/passwd HTTP/1.1\r\n\r\n").await.starts_with("HTTP/1.1 404"));
         assert!(get("POST / HTTP/1.1\r\n\r\n").await.starts_with("HTTP/1.1 405"));
         assert!(get("HEAD / HTTP/1.1\r\n\r\n").await.ends_with("\r\n\r\n"));

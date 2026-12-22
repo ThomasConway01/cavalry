@@ -1,0 +1,136 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://cavalry.run/schemas/incident-bundle.schema.json",
+  "title": "IncidentBundle",
+  "description": "Everything a swarm gets to see about an attack. All text went through the sanitizer first, and `cavalry sos --preview --json` prints it without sending anything. It travels encrypted with a key that the relay does not have.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema", "incident_id", "created_at", "node", "trigger", "stack", "stats", "evidence", "baseline", "redactions"],
+  "properties": {
+    "schema": { "const": "cavalry/incident/v1" },
+    "incident_id": { "type": "string", "pattern": "^cav-[0-9]{8}-[0-9a-f]{6}$" },
+    "created_at": { "type": "string", "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$" },
+    "node": { "description": "The name of the attacked machine", "$ref": "#/$defs/text", "minLength": 1, "maxLength": 64 },
+    "trigger": { "enum": ["manual", "watch", "simulation"] },
+    "stack": {
+      "description": "What the machine runs, such as nginx, cloudflare and linux",
+      "type": "array",
+      "maxItems": 64,
+      "items": { "$ref": "#/$defs/line" }
+    },
+    "note": { "description": "Something the person on the attacked machine wrote", "$ref": "#/$defs/text", "maxLength": 500 },
+    "stats": { "$ref": "#/$defs/stats" },
+    "evidence": {
+      "description": "Lines from hostile clients, percent decoded so that people and models can read them",
+      "type": "array",
+      "maxItems": 400,
+      "items": { "$ref": "#/$defs/line" }
+    },
+    "baseline": {
+      "description": "Lines from ordinary visitors, to notice rules that would block them. Their addresses are replaced.",
+      "type": "array",
+      "maxItems": 400,
+      "items": { "$ref": "#/$defs/line" }
+    },
+    "redactions": {
+      "description": "How many things of each kind were removed, such as secret, email or visitor_ip",
+      "type": "object",
+      "maxProperties": 64,
+      "additionalProperties": { "$ref": "#/$defs/count" }
+    }
+  },
+  "$defs": {
+    "text": {
+      "description": "Control characters, terminal escapes and invisible or direction-changing characters are not allowed.",
+      "type": "string",
+      "pattern": "^[^\\u0000-\\u0009\\u000B-\\u001F\\u007F-\\u009F\\u00AD\\u061C\\u200B-\\u200F\\u2028-\\u202E\\u2060-\\u206F\\uFEFF]*$"
+    },
+    "line": { "$ref": "#/$defs/text", "maxLength": 600 },
+    "count": { "type": "integer", "minimum": 0 },
+    "attackClass": {
+      "enum": [
+        "sql_injection", "xss", "path_traversal", "command_injection", "credential_stuffing",
+        "brute_force", "sensitive_file_probe", "scanner", "flood", "prompt_injection"
+      ]
+    },
+    "stats": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["lines", "window_secs", "status", "attacks", "clients", "paths", "agents", "behind_proxy"],
+      "properties": {
+        "lines": { "$ref": "#/$defs/count" },
+        "window_secs": { "description": "The time between the first and the last line", "$ref": "#/$defs/count" },
+        "status": {
+          "description": "Requests by status group, such as 2xx and 4xx",
+          "type": "object",
+          "maxProperties": 64,
+          "additionalProperties": { "$ref": "#/$defs/count" }
+        },
+        "attacks": {
+          "type": "array",
+          "maxItems": 64,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["class", "hits", "clients"],
+            "properties": {
+              "class": { "$ref": "#/$defs/attackClass" },
+              "hits": { "$ref": "#/$defs/count" },
+              "clients": { "$ref": "#/$defs/count" }
+            }
+          }
+        },
+        "clients": {
+          "description": "Hostile addresses only",
+          "type": "array",
+          "maxItems": 64,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["ip", "requests", "errors", "auth_failures", "attacks"],
+            "properties": {
+              "ip": { "type": "string", "pattern": "^[0-9a-fA-F:.]{2,45}$" },
+              "requests": { "$ref": "#/$defs/count" },
+              "errors": { "$ref": "#/$defs/count" },
+              "auth_failures": { "$ref": "#/$defs/count" },
+              "attacks": { "type": "array", "items": { "$ref": "#/$defs/attackClass" } }
+            }
+          }
+        },
+        "paths": {
+          "description": "The paths that hostile clients asked for most",
+          "type": "array",
+          "maxItems": 64,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["path", "hostile", "normal"],
+            "properties": {
+              "path": { "$ref": "#/$defs/line" },
+              "hostile": { "$ref": "#/$defs/count" },
+              "normal": { "$ref": "#/$defs/count" }
+            }
+          }
+        },
+        "agents": {
+          "type": "array",
+          "maxItems": 64,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["agent", "hostile", "normal"],
+            "properties": {
+              "agent": { "$ref": "#/$defs/line" },
+              "hostile": { "$ref": "#/$defs/count" },
+              "normal": { "$ref": "#/$defs/count" }
+            }
+          }
+        },
+        "behind_proxy": {
+          "description": "Whether requests come through a proxy or CDN, where a firewall on this machine would only see the proxy",
+          "type": "boolean"
+        }
+      }
+    }
+  }
+}

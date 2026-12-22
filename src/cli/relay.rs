@@ -114,7 +114,7 @@ pub async fn run(app: &App, args: Args) -> Result<()> {
     let _running = background::ready(&app.home, &format!("listens on {listen}"))?;
     let mut details = json!({ "address": listen, "relay_id": relay.id() });
     if !background::is_detached() {
-        details["join"] = join_command(&public.to_string(), secret.as_ref()).into();
+        details["join"] = join_command(&public, secret.as_ref()).into();
     }
     ui.event("listening", details, Mark::Done, &super::until_stopped("Ready", "stop"));
 
@@ -168,7 +168,7 @@ fn show_invitation(app: &App, public: &Address, admission: &Admission, secret: O
         Admission::Open => ui.text("Anyone who can reach it can start a swarm with"),
     }
     ui.blank();
-    ui.line(&format!("  {}", command(join_command(&public.to_string(), secret))));
+    ui.line(&format!("  {}", command(join_command(public, secret))));
     ui.blank();
 }
 

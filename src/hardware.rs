@@ -57,19 +57,15 @@ impl Hardware {
             RefreshKind::nothing()
                 .with_memory(MemoryRefreshKind::nothing().with_ram())
                 .with_cpu(CpuRefreshKind::nothing()),
-        )
-        .ok();
-        let system = system.as_ref();
+        );
         // A container may be allowed less memory than the machine has.
-        let limit = system.and_then(|s| s.cgroup_limits()).map_or(u64::MAX, |c| c.total_memory);
+        let limit = system.cgroup_limits().map_or(u64::MAX, |c| c.total_memory);
         let mut hardware = Hardware {
             os: std::env::consts::OS,
             arch: std::env::consts::ARCH,
-            cpu: system
-                .and_then(|s| s.cpus().first())
-                .map_or("unknown".into(), |cpu| clean(cpu.brand(), 80)),
+            cpu: system.cpus().first().map_or("unknown".into(), |cpu| clean(cpu.brand(), 80)),
             cores: std::thread::available_parallelism().map_or(1, |n| n.get()),
-            ram_mib: system.map_or(0, |s| s.total_memory()).min(limit) >> 20,
+            ram_mib: system.total_memory().min(limit) >> 20,
             gpus: Vec::new(),
         };
         hardware.gpus = detect_gpus(&hardware).await;

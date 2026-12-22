@@ -262,7 +262,7 @@ pub fn stop(home: &Home, record: &Record) -> Result<()> {
     let pid = Pid::from_u32(record.pid);
     let signal = |signal: Signal| {
         let system = with_process(record.pid);
-        let process = system.as_ref().and_then(|s| s.process(pid));
+        let process = system.process(pid);
         // Windows only knows how to end a process at once.
         process.is_some_and(|p| p.kill_with(signal).unwrap_or_else(|| p.kill()))
     };
@@ -283,19 +283,19 @@ pub fn stop(home: &Home, record: &Record) -> Result<()> {
     bail!("process {} does not stop", record.pid)
 }
 
-fn with_process(pid: u32) -> Option<System> {
-    let mut system = System::new().ok()?;
+fn with_process(pid: u32) -> System {
+    let mut system = System::new();
     let pids = [Pid::from_u32(pid)];
     system.refresh_processes_specifics(
         ProcessesToUpdate::Some(&pids),
         true,
         ProcessRefreshKind::nothing(),
     );
-    Some(system)
+    system
 }
 
 fn start_time(pid: u32) -> Option<u64> {
-    let system = with_process(pid)?;
+    let system = with_process(pid);
     let process = system.process(Pid::from_u32(pid))?;
     let is_dead = matches!(process.status(), sysinfo::ProcessStatus::Zombie);
     (!is_dead).then(|| process.start_time())
