@@ -124,11 +124,11 @@ impl App {
 }
 
 /// The command that brings another machine into the swarm.
-pub fn join_command(address: &str, secret: Option<&Secret>) -> String {
-    let address = address.strip_prefix("wss://").unwrap_or(address);
+pub fn join_command(address: &Address, secret: Option<&Secret>) -> String {
+    let command = format!("cavalry join {}", address.short());
     match secret {
-        Some(secret) => format!("cavalry join {address} --secret {}", secret.reveal()),
-        None => format!("cavalry join {address}"),
+        Some(secret) => format!("{command} --secret {}", secret.reveal()),
+        None => command,
     }
 }
 
@@ -144,16 +144,16 @@ pub fn invite(app: &App) -> Result<()> {
     let address: Address = relay.parse()?;
     // Other machines cannot use the name this machine has for itself.
     let is_here = ["localhost", "127.0.0.1", "::1"].contains(&address.host.as_str());
-    let relay = match crate::safety::outbound_address() {
-        Some(ip) if is_here => Address::new(address.tls, ip.to_string(), address.port).to_string(),
-        _ => relay,
+    let address = match crate::safety::outbound_address() {
+        Some(ip) if is_here => Address::new(address.tls, ip.to_string(), address.port),
+        _ => address,
     };
-    let command = join_command(&relay, secret.as_ref());
+    let command = join_command(&address, secret.as_ref());
     ui.title("Cavalry invite", "for the other machines you trust");
     ui.line(&crate::ui::command(&command));
     ui.blank();
     ui.text("Whoever has the secret can read incidents of this swarm and vote on rules.");
     ui.blank();
-    ui.json(&json!({ "command": command, "relay": relay, "secret": secret }));
+    ui.json(&json!({ "command": command, "relay": address.to_string(), "secret": secret }));
     Ok(())
 }

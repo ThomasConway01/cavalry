@@ -1,7 +1,8 @@
 // Written by Thomas Conway
 //! The `IncidentBundle`: everything the swarm gets to see about an attack.
 //!
-//! Every string in here has already been through [`crate::redact`].
+//! Every string in here has already been through [`crate::redact`]. The published
+//! JSON Schema lives in `schemas/incident-bundle.schema.json`.
 
 use std::collections::BTreeMap;
 use std::fmt;
@@ -271,6 +272,35 @@ mod tests {
         let mut escape = sample();
         escape.node = "web\x1b[2J".into();
         assert!(escape.check().is_err());
+    }
+
+    /// Keeps the published schema true, for programs that read bundles.
+    #[test]
+    fn the_published_schema_describes_real_incidents() {
+        let text = include_str!("../schemas/incident-bundle.schema.json");
+        let schema = jsonschema::validator_for(&serde_json::from_str(text).unwrap()).unwrap();
+        let log = crate::logs::synthetic::attack_log(120);
+        let context = crate::logs::analyze::Context {
+            node: "shop-01".into(),
+            trigger: Trigger::Simulation,
+            stack: vec!["nginx".into(), "linux".into()],
+            note: Some("It started after lunch.".into()),
+        };
+        let real = crate::logs::analyze::analyze(&log).bundle(context, 100).unwrap();
+        for bundle in [sample(), real] {
+            let json = serde_json::to_value(&bundle).unwrap();
+            let errors: Vec<_> = schema.iter_errors(&json).map(|e| e.to_string()).collect();
+            assert!(errors.is_empty(), "{errors:?}");
+        }
+
+        let mut escape = sample();
+        escape.evidence[0].push('\u{1b}');
+        let mut long = sample();
+        long.evidence = vec!["x".into(); MAX_EVIDENCE_LINES + 1];
+        for bad in [escape, long] {
+            assert!(bad.check().is_err());
+            assert!(!schema.is_valid(&serde_json::to_value(&bad).unwrap()));
+        }
     }
 
     #[test]

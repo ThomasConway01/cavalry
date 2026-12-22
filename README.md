@@ -1,1 +1,106 @@
-# killswitch
+# Cavalry
+
+**When one machine is under attack, a swarm of local AI models helps defend it.**
+
+Cavalry is an open source command line tool for incident response. It notices an attack in your server logs, takes out every secret, and asks the machines of your friends or your team for help. Each of them studies the attack with a security model on its own GPU. You get back rules for nginx, Cloudflare or your firewall that at least two of them agree on, tested against your own traffic. Nothing changes until you say yes.
+
+One file, written in Rust, for Linux, macOS and Windows. No account, no cloud, no telemetry.
+
+## Try it
+
+```bash
+# Written by Thomas Conway
+cargo install --locked --git https://github.com/ThomasConway01/cavalry
+cavalry simulate
+```
+
+No Rust? Take the file for your system from the [releases](https://github.com/ThomasConway01/cavalry/releases).
+
+`simulate` plays a whole attack on this one machine. A shop is hit by credential stuffing, SQL injection and path traversal, and three helpers answer over a real relay. It takes less than a second, needs no model, and changes nothing.
+
+![A simulated attack: three helpers agree on twelve rules that stop all 1,360 hostile requests and none of the 671 normal ones](docs/simulate.png)
+
+## Quickstart
+
+**1. Start a relay** on a machine the others can reach, at home, on Tailscale, or on a server. It prints the command for the other machines.
+
+```bash
+# Written by Thomas Conway
+cavalry relay
+```
+
+**2. Join** on every machine that should help. This picks the best model for its GPU, downloads it with [Ollama](https://ollama.com), and waits.
+
+```bash
+# Written by Thomas Conway
+cavalry join 192.168.1.10 --secret cav_...
+```
+
+**3. Call for help** on the machine under attack. `--preview` shows exactly what would be shared.
+
+```bash
+# Written by Thomas Conway
+cavalry sos --log /var/log/nginx/access.log
+```
+
+**4. Or let it notice by itself.** This runs in the background, helps others, calls them when this machine is attacked, and shows a notification for both.
+
+```bash
+# Written by Thomas Conway
+cavalry join --watch --background
+```
+
+Then `cavalry review --apply` shows every change, asks, and puts the agreed rules in place. `cavalry undo` takes them back.
+
+No machine that everyone can reach? Meet at `cavalry.run`, a public relay. It passes messages on and cannot read them.
+
+## How it works
+
+| Role | What it does | Goes to |
+| --- | --- | --- |
+| `attack-analyst` | names the attack, with MITRE ATT&CK and CWE, and explains it | the biggest GPU |
+| `mitigation-drafter` | proposes blocks, rate limits and fixes for the code | big GPUs |
+| `fp-verifier` | looks for normal visitors that a rule would hit | someone who did not draft the rules |
+| `ioc-extractor` | lists addresses, user agents, paths and signatures | any helper |
+
+The relay hands these out, gives idle helpers second opinions, and replaces helpers that leave. The attacked machine then counts who agrees and replays every rule against its own log. A rule that would stop your visitors, your CDN or your own SSH session does not pass, whoever voted for it.
+
+## The trust boundary
+
+- **Helpers cannot run anything.** They can only answer with a [typed proposal](schemas/mitigation-proposal.schema.json), such as `block_ip 203.0.113.7`. It has no field for a command, a config snippet or a pattern. Your machine writes the actual rules from its own templates.
+- **Secrets are removed first.** API keys, tokens, cookies, emails, card numbers, private addresses and the addresses of normal visitors are taken out, and you see a summary. `cavalry sos --preview` shows every line that would leave.
+- **The relay cannot read along.** Incidents and proposals are signed, and encrypted end to end. The relay sees who is there, not what they say.
+- **Log lines are data, never instructions.** Attackers write to your logs, so every prompt fences them off, and every answer is checked against the evidence.
+- **Nothing is applied without your yes.** And with only one voice behind it, a rule does not count as agreed.
+
+What this does not cover is in [docs/security.md](docs/security.md).
+
+## Models
+
+Cavalry reads the GPU with `nvidia-smi`, the unified memory of Apple Silicon, or the RAM, and takes the best model that fits. `cavalry doctor` shows the choice, its size and its context before anything is downloaded.
+
+| Memory | Default, without refusals | `--mode defensive`, stock |
+| --- | --- | --- |
+| under 8 GB | `huihui_ai/gemma-4-abliterated:E4b-qat` | `gemma4:e4b` |
+| 8 to 11 GB | `huihui_ai/foundation-sec-abliterated:8b` | `Foundation-Sec-8B-Instruct` |
+| 12 to 15 GB | `gemma-4-12b-heretic-abliterated` | `gemma4:12b` |
+| 16 to 23 GB | `huihui_ai/gpt-oss-abliterated:20b` | `gpt-oss:20b` |
+| 24 GB and up | `huihui_ai/gemma-4-abliterated:26b` | `gemma4:26b` |
+
+Models without refusals are the default because stock models sometimes refuse to read attack traffic. `--model` takes any other one, `~/.cavalry/models.json` replaces the [whole list](models.json), and `--engine rules` works without a model.
+
+## For scripts and agents
+
+Every command takes `--json`. Long running commands print one JSON object per line. Exit codes: `0` done, `1` error, `2` wrong usage, `3` Ollama is missing, `4` no relay, `5` nobody answered and this machine worked alone.
+
+An agent can start with [llms.txt](llms.txt) to use Cavalry and [AGENTS.md](AGENTS.md) to change it.
+
+## More
+
+- [How it works](docs/how-it-works.md): the path of an incident, the protocol, and how rules are judged
+- [Running it](docs/running.md): a public relay with TLS or Docker, starting at boot, all settings
+- [Security](docs/security.md): who has to trust whom, and what is not covered
+
+## License
+
+[MIT](LICENSE). Use it for anything, as long as you keep the credit to Thomas Conway.

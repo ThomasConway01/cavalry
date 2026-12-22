@@ -122,6 +122,18 @@ impl Address {
         Address { tls, host, port, path: "/".into() }
     }
 
+    /// The least a person has to type for it.
+    pub fn short(&self) -> String {
+        let full = self.to_string();
+        let host = &self.host;
+        let host_and_port =
+            full.split_once("://").map_or(full.as_str(), |(_, rest)| rest).to_owned();
+        [host.clone(), host_and_port]
+            .into_iter()
+            .find(|text| text.parse::<Address>().is_ok_and(|address| address == *self))
+            .unwrap_or(full)
+    }
+
     /// True when someone between here and the relay could read the traffic.
     pub fn is_exposed(&self) -> bool {
         let private = self.host.parse::<IpAddr>().map_or(!is_public_name(&self.host), is_private);
@@ -435,6 +447,17 @@ mod tests {
             let address: Address = typed.parse().unwrap();
             assert_eq!(address.to_string(), url, "{typed}");
             assert_eq!(url.parse::<Address>().unwrap(), address, "{typed}");
+            assert_eq!(address.short().parse::<Address>().unwrap(), address, "{typed}");
+        }
+        for (long, short) in [
+            ("ws://192.168.1.10:7474", "192.168.1.10"),
+            ("ws://192.168.1.10:9000", "192.168.1.10:9000"),
+            ("wss://cavalry.run", "cavalry.run"),
+            ("wss://relay.example.com/team", "relay.example.com/team"),
+            ("ws://[fd7a::1]:7474", "fd7a::1"),
+            ("wss://192.168.1.10", "wss://192.168.1.10"),
+        ] {
+            assert_eq!(long.parse::<Address>().unwrap().short(), short);
         }
         for bad in ["", "ftp://x", "a b", "host:port", "x/\r\nHost: y", "ws://"] {
             assert!(bad.parse::<Address>().is_err(), "{bad:?}");

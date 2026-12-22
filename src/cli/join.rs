@@ -70,7 +70,7 @@ pub async fn run(app: &App, args: Args) -> Result<()> {
         ui.blank();
         ui.text("This is a new swarm. On your other machines, run");
         ui.blank();
-        ui.line(&format!("  {}", command(join_command(&member.address.to_string(), Some(secret)))));
+        ui.line(&format!("  {}", command(join_command(&member.address, Some(secret)))));
     }
 
     let watcher = match args.watch {
