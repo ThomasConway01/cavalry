@@ -1,0 +1,110 @@
+// Written by Thomas Conway
+//! Makes untrusted text safe to show or log.
+//!
+//! Log lines and peer messages are attacker controlled. Printed raw, they could
+//! move the cursor, recolour the terminal, or hide characters from the reader.
+
+/// Characters that change how text is read without being visible themselves:
+/// control codes, bidirectional overrides, zero width characters and tags.
+pub fn is_hidden(c: char) -> bool {
+    c.is_control()
+        || matches!(c,
+            '\u{00AD}' | '\u{034F}' | '\u{061C}' | '\u{115F}' | '\u{1160}'
+            | '\u{17B4}' | '\u{17B5}' | '\u{180B}'..='\u{180F}'
+            | '\u{200B}'..='\u{200F}' | '\u{2028}'..='\u{202E}'
+            | '\u{2060}'..='\u{206F}' | '\u{3164}' | '\u{FE00}'..='\u{FE0F}'
+            | '\u{FEFF}' | '\u{FFA0}' | '\u{FFF9}'..='\u{FFFB}'
+            | '\u{E0000}'..='\u{E0FFF}')
+}
+
+/// Returns one printable line of at most `max` characters.
+pub fn clean(text: &str, max: usize) -> String {
+    let stripped = console::strip_ansi_codes(text);
+    let mut out = String::with_capacity(stripped.len().min(max * 4));
+    let mut count = 0;
+    let mut gap = false;
+    for c in stripped.chars() {
+        if c.is_whitespace() {
+            gap = !out.is_empty();
+            continue;
+        }
+        if is_hidden(c) {
+            continue;
+        }
+        if gap {
+            out.push(' ');
+            count += 1;
+            gap = false;
+        }
+        if count + 1 > max {
+            shorten(&mut out);
+            break;
+        }
+        out.push(c);
+        count += 1;
+    }
+    out
+}
+
+fn shorten(out: &mut String) {
+    out.pop();
+    while out.ends_with(' ') {
+        out.pop();
+    }
+    out.push('…');
+}
+
+/// `1234567` becomes `1,234,567`.
+pub fn thousands(n: u64) -> String {
+    let digits = n.to_string();
+    let mut out = String::with_capacity(digits.len() + digits.len() / 3);
+    for (i, c) in digits.chars().enumerate() {
+        if i > 0 && (digits.len() - i).is_multiple_of(3) {
+            out.push(',');
+        }
+        out.push(c);
+    }
+    out
+}
+
+/// `1 rule`, `2 rules`.
+pub fn count(n: usize, one: &str, many: &str) -> String {
+    format!("{} {}", thousands(n as u64), if n == 1 { one } else { many })
+}
+
+/// `a`, `a and b`, `a, b and c`.
+pub fn list(items: &[String]) -> String {
+    match items {
+        [] => String::new(),
+        [one] => one.clone(),
+        [head @ .., last] => format!("{} and {last}", head.join(", ")),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn strips_terminal_escapes_and_hidden_characters() {
+        assert_eq!(clean("\x1b[2J\x1b[31mred\x1b[0m\x07", 80), "red");
+        assert_eq!(clean("safe\u{202e}txt.exe\u{200b}", 80), "safetxt.exe");
+        assert_eq!(clean("a\r\nb\tc", 80), "a b c");
+        assert_eq!(clean("tag\u{E0041}s", 80), "tags");
+    }
+
+    #[test]
+    fn truncates_on_characters_not_bytes() {
+        assert_eq!(clean("ééééé", 3), "éé…");
+        assert_eq!(clean("abc", 3), "abc");
+        assert_eq!(clean("", 3), "");
+    }
+
+    #[test]
+    fn formats_numbers_and_lists() {
+        assert_eq!(thousands(0), "0");
+        assert_eq!(thousands(1_234_567), "1,234,567");
+        assert_eq!(count(1, "rule", "rules"), "1 rule");
+        assert_eq!(list(&["a".into(), "b".into(), "c".into()]), "a, b and c");
+    }
+}

@@ -1,0 +1,58 @@
+# Written by Thomas Conway
+[package]
+name = "cavalry"
+version = "1.0.0"
+edition = "2024"
+rust-version = "1.88"
+authors = ["Thomas Conway"]
+license = "MIT"
+description = "Peer-to-peer AI incident response. When one machine is under attack, a swarm of local security LLMs helps defend it."
+homepage = "https://cavalry.run"
+repository = "https://github.com/ThomasConway01/cavalry"
+readme = "README.md"
+keywords = ["incident-response", "security", "ollama", "swarm", "waf"]
+categories = ["command-line-utilities", "network-programming"]
+publish = false
+
+[dependencies]
+aho-corasick = "1.1"
+anyhow = "1.0"
+chrono = { version = "0.4", default-features = false, features = ["clock"] }
+clap = { version = "4.6", features = ["derive", "env", "wrap_help"] }
+console = "0.16"
+data-encoding = "2.11"
+futures-util = { version = "0.3", default-features = false, features = ["sink", "std"] }
+ipnet = { version = "2.12", features = ["serde"] }
+memchr = "2.8"
+regex = "1.13"
+reqwest = { version = "0.13", default-features = false, features = ["json"] }
+ring = "0.17"
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+rustls-platform-verifier = { version = "0.7", default-features = false }
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+sysinfo = { version = "0.40", default-features = false, features = ["system"] }
+tokio = { version = "1.55", features = ["fs", "io-util", "macros", "net", "process", "rt-multi-thread", "signal", "sync", "time"] }
+tokio-rustls = { version = "0.26", default-features = false, features = ["ring", "tls12"] }
+tokio-tungstenite = { version = "0.30", default-features = false, features = ["handshake"] }
+toml = "1.2"
+
+[target.'cfg(unix)'.dependencies]
+rustix = { version = "1.1", features = ["process"] }
+
+[dev-dependencies]
+jsonschema = { version = "0.67", default-features = false }
+tempfile = "3.27"
+
+[profile.release]
+opt-level = 3
+lto = "fat"
+codegen-units = 1
+strip = true
+# Panics stay unwinding on purpose: one bad connection must never take the relay down.
+
+[profile.dev]
+debug = "line-tables-only"
+
+[profile.dev.package."*"]
+opt-level = 1
