@@ -86,26 +86,23 @@ impl Tail {
             return true;
         }
         let Some(file) = &self.file else { return true };
-        match (file.metadata(), fs::metadata(&current)) {
-            (Ok(open), Ok(named)) => !is_same_file(&open, &named),
-            _ => false,
-        }
+        !is_same_file(file, &current).unwrap_or(true)
     }
 }
 
 #[cfg(unix)]
-fn is_same_file(a: &fs::Metadata, b: &fs::Metadata) -> bool {
+fn is_same_file(open: &File, path: &Path) -> io::Result<bool> {
     use std::os::unix::fs::MetadataExt;
-    (a.dev(), a.ino()) == (b.dev(), b.ino())
+    let (open, named) = (open.metadata()?, fs::metadata(path)?);
+    Ok((open.dev(), open.ino()) == (named.dev(), named.ino()))
 }
 
-/// Windows keeps the creation time of a file for as long as it exists.
-#[cfg(not(unix))]
-fn is_same_file(a: &fs::Metadata, b: &fs::Metadata) -> bool {
-    match (a.created(), b.created()) {
-        (Ok(a), Ok(b)) => a == b,
-        _ => true,
-    }
+/// The creation time is not enough. When a log is renamed and a new one takes its
+/// name within a few seconds, Windows gives the new file the time of the old one.
+#[cfg(windows)]
+fn is_same_file(open: &File, path: &Path) -> io::Result<bool> {
+    use same_file::Handle;
+    Ok(Handle::from_file(open.try_clone()?)? == Handle::from_path(path)?)
 }
 
 /// Resolves a folder to the log file in it that was written last.

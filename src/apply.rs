@@ -625,10 +625,13 @@ mod tests {
         change.steps.iter().map(Step::title).collect()
     }
 
+    #[cfg(unix)]
     fn finished(change: Change) -> Ledger {
         change.ledger
     }
 
+    /// Windows has no sudo, so the commands look different there.
+    #[cfg(unix)]
     #[test]
     fn only_new_addresses_are_added_and_only_unused_ones_removed() {
         let machine = machine(false);
@@ -680,6 +683,8 @@ mod tests {
         assert_eq!(change.ledger.entries[0].rules, [ip("2001:db8::1")]);
     }
 
+    /// Windows has no sudo, so the commands look different there.
+    #[cfg(unix)]
     #[test]
     fn the_macos_firewall_is_switched_on_and_off_once() {
         let machine = machine(false);

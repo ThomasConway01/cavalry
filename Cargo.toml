@@ -28,6 +28,7 @@ cli = [
     "dep:rustix",
     "dep:rustls",
     "dep:rustls-platform-verifier",
+    "dep:same-file",
     "dep:sysinfo",
     "dep:tokio",
     "dep:tokio-rustls",
@@ -72,6 +73,7 @@ rustix = { version = "1.1", optional = true, features = ["fs", "process"] }
 
 [target.'cfg(windows)'.dependencies]
 filedescriptor = { version = "0.8", optional = true }
+same-file = { version = "1.0", optional = true }
 
 [dev-dependencies]
 jsonschema = { version = "0.67", default-features = false }
