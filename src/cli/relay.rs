@@ -14,6 +14,7 @@ use tokio::sync::mpsc::unbounded_channel;
 
 use super::App;
 use super::swarm::join_command;
+use super::update::Updates;
 use crate::background;
 use crate::crypto::{Keyring, NodeId, Secret};
 use crate::fail::{Exit, fail};
@@ -125,11 +126,14 @@ pub async fn run(app: &App, args: Args) -> Result<()> {
     }
     ui.event("listening", details, Mark::Done, &super::until_stopped("Ready", "stop"));
 
+    let is_quiet = relay.quiet();
+    let mut updates = Updates::new(app);
     let mut serving = std::pin::pin!(relay.run());
     loop {
         tokio::select! {
             () = &mut serving => return Ok(()),
             Some(event) = inbox.recv() => show(app, event),
+            () = updates.wait() => updates.restart(is_quiet(), secret.as_ref()),
             () = super::shutdown() => {
                 ui.blank();
                 return Ok(());

@@ -11,6 +11,7 @@ use tokio::sync::mpsc::unbounded_channel;
 use super::App;
 use super::sos::find_logs;
 use super::swarm::SwarmArgs;
+use super::update::{Updates, Work};
 use crate::background;
 use crate::defence::Response;
 use crate::link::Member;
@@ -167,15 +168,32 @@ pub async fn run(app: &App, args: Args) -> Result<()> {
     let (events, mut inbox) = unbounded_channel();
     let mut work = std::pin::pin!(prepared.run(events));
     let mut is_done = false;
+    let mut updates = Updates::new(app);
+    let mut attacks = Work::default();
     loop {
         tokio::select! {
             () = &mut work, if !is_done => is_done = true,
             event = inbox.recv() => match event {
-                Some(event) => show(app, event, member.is_some()).await?,
+                Some(event) => {
+                    note(&mut attacks, &event);
+                    show(app, event, member.is_some()).await?;
+                }
                 None => return Ok(()), // standard input ended
             },
+            () = updates.wait() => {
+                let secret = member.as_ref().and_then(|m| m.keys.secret());
+                updates.restart(attacks.is_quiet(), secret);
+            }
             () = super::shutdown() => return Ok(()),
         }
+    }
+}
+
+/// Remembers whether an attack still waits for its plan.
+pub fn note(attacks: &mut Work, event: &Event) {
+    match event {
+        Event::Alarm(_) => attacks.starts(),
+        Event::Answered(_) | Event::Failed(_) => attacks.ends(),
     }
 }
 

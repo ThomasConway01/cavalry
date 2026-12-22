@@ -13,6 +13,7 @@ mod simulate;
 mod sos;
 mod swarm;
 mod undo;
+mod update;
 mod watch;
 mod welcome;
 
@@ -82,6 +83,8 @@ enum Command {
     Stop(background::StopArgs),
     /// Show what a background command printed
     Logs(background::LogsArgs),
+    /// Get the newest version
+    Update(update::Args),
 }
 
 /// What every command works with.
@@ -132,6 +135,7 @@ async fn run(command: Option<Command>, ui: Ui) -> Result<u8> {
         Some(Command::Status) => background::status(&app),
         Some(Command::Stop(args)) => background::stop(&app, args),
         Some(Command::Logs(args)) => background::logs(&app, args).await,
+        Some(Command::Update(args)) => update::run(&app, args).await,
     };
     done.map(|()| 0)
 }

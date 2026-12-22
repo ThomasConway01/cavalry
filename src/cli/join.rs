@@ -10,6 +10,7 @@ use tokio::sync::mpsc::unbounded_channel;
 use super::App;
 use super::engine::{EngineArgs, prepare};
 use super::swarm::{SwarmArgs, join_command};
+use super::update::{Updates, Work};
 use super::watch::{self, WatchArgs};
 use crate::background;
 use crate::bundle::IncidentId;
@@ -120,6 +121,7 @@ async fn help(
         Some(watcher) => format!("helps at {} and watches {}", member.address, watcher.logs()),
         None => format!("helps at {}", member.address),
     };
+    let secret = member.keys.secret().cloned();
     let helper = Helper { member, engine: prepared.engine, tier_gb: prepared.tier_gb };
     let (events, mut inbox) = unbounded_channel();
     let (alarms, mut alarm_inbox) = unbounded_channel();
@@ -134,6 +136,8 @@ async fn help(
         (std::pin::pin!(helper.run(events)), std::pin::pin!(watching));
     let mut running = None;
     let mut helped = HashSet::new();
+    let mut updates = Updates::new(app);
+    let (mut jobs, mut attacks) = (Work::default(), Work::default());
     loop {
         tokio::select! {
             result = &mut helping => {
@@ -147,9 +151,21 @@ async fn help(
                 if running.is_none() && matches!(event, Event::Connected { .. }) {
                     running = Some(background::ready(&app.home, &about)?);
                 }
+                match event {
+                    Event::Started { .. } => jobs.starts(),
+                    Event::Finished { .. } | Event::Cancelled { .. } => jobs.ends(),
+                    Event::Lost { .. } => jobs = Work::default(),
+                    Event::Connected { .. } => {}
+                }
                 show(app, event, &mut helped).await;
             }
-            Some(event) = alarm_inbox.recv() => watch::show(app, event, true).await?,
+            Some(event) = alarm_inbox.recv() => {
+                watch::note(&mut attacks, &event);
+                watch::show(app, event, true).await?;
+            }
+            () = updates.wait() => {
+                updates.restart(jobs.is_quiet() && attacks.is_quiet(), secret.as_ref());
+            }
             () = super::shutdown() => {
                 app.ui.blank();
                 app.ui.text(&match helped.len() {

@@ -104,6 +104,8 @@ pub enum Purpose {
     Proposal,
     /// A relay remembers a place without writing down where it is.
     Tag,
+    /// The list of files in a release of this program.
+    Release,
 }
 
 impl Purpose {
@@ -116,6 +118,7 @@ impl Purpose {
             Purpose::Rules => "cavalry/v1/rules",
             Purpose::Proposal => "cavalry/v1/proposal",
             Purpose::Tag => "cavalry/v1/tag",
+            Purpose::Release => "cavalry/v1/release",
         }
     }
 

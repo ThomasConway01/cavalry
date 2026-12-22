@@ -61,4 +61,6 @@ pub mod rescue;
 #[cfg(feature = "cli")]
 pub mod ui;
 #[cfg(feature = "cli")]
+pub mod update;
+#[cfg(feature = "cli")]
 pub mod watch;

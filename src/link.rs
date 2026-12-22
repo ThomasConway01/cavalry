@@ -450,8 +450,16 @@ pub fn tls_provider() -> Arc<rustls::crypto::CryptoProvider> {
     Arc::new(provider)
 }
 
+/// Trusts nobody. For programs on this machine, which speak without TLS.
+pub fn no_tls() -> Result<ClientConfig> {
+    Ok(ClientConfig::builder_with_provider(tls_provider())
+        .with_safe_default_protocol_versions()?
+        .with_root_certificates(rustls::RootCertStore::empty())
+        .with_no_client_auth())
+}
+
 /// Trusts the certificates the operating system trusts.
-fn tls_config() -> Result<Arc<ClientConfig>> {
+pub fn tls_config() -> Result<Arc<ClientConfig>> {
     let config = ClientConfig::builder_with_provider(tls_provider())
         .with_safe_default_protocol_versions()?
         .with_platform_verifier()?

@@ -1,11 +1,14 @@
 # Written by Thomas Conway
 #
-# Pushing a tag such as v1.0.0 builds every platform and publishes a release.
+# Pushing a tag such as v1.0.0 builds every platform and leaves a draft. Whoever has
+# the key signs it and publishes it, see AGENTS.md. Then the installers are tried.
 name: Release
 
 on:
   push:
     tags: ["v*"]
+  release:
+    types: [published]
   pull_request:
     paths: [.github/workflows/release.yml, .cargo/config.toml]
 
@@ -18,9 +21,12 @@ concurrency:
 
 env:
   CARGO_TERM_COLOR: always
+  # Only these builds replace themselves with newer ones.
+  CAVALRY_OFFICIAL_BUILD: 1
 
 jobs:
   build:
+    if: github.event_name != 'release'
     name: ${{ matrix.system }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 45
@@ -53,6 +59,12 @@ jobs:
             folder=target/$target/release
             "$folder/cavalry" simulate
             case "$target" in
+              aarch64-apple*) cp "$folder/cavalry" dist/cavalry-macos-arm64 ;;
+              x86_64-apple*) cp "$folder/cavalry" dist/cavalry-macos-x86_64 ;;
+              *linux*) cp "$folder/cavalry" "dist/cavalry-${{ matrix.system }}" ;;
+              *windows*) cp "$folder/cavalry.exe" "dist/cavalry-${{ matrix.system }}.exe" ;;
+            esac
+            case "$target" in
               *linux*) tar -czf "dist/cavalry-${{ matrix.system }}.tar.gz" -C "$folder" cavalry ;;
               aarch64-apple*) tar -czf dist/cavalry-macos-arm64.tar.gz -C "$folder" cavalry ;;
               x86_64-apple*) tar -czf dist/cavalry-macos-x86_64.tar.gz -C "$folder" cavalry ;;
@@ -67,7 +79,7 @@ jobs:
           if-no-files-found: error
 
   publish:
-    if: github.ref_type == 'tag'
+    if: github.event_name == 'push'
     needs: build
     runs-on: ubuntu-latest
     permissions:
@@ -78,13 +90,13 @@ jobs:
           path: dist
           merge-multiple: true
       - run: cd dist && sha256sum -- * | tee SHA256SUMS
-      - run: gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --verify-tag --generate-notes dist/*
+      - run: gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --verify-tag --draft --generate-notes dist/*
         env:
           GH_TOKEN: ${{ github.token }}
 
   install:
     name: install on ${{ matrix.os }}
-    needs: publish
+    if: github.event_name == 'release'
     runs-on: ${{ matrix.os }}
     strategy:
       matrix:

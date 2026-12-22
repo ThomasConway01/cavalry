@@ -131,6 +131,11 @@ impl Hub {
         self.keys.id()
     }
 
+    /// True while someone in here is under attack.
+    pub fn is_busy(&self) -> bool {
+        self.core.open_incidents() > 0
+    }
+
     pub fn stats(&self) -> &Stats {
         &self.stats
     }

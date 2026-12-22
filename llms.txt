@@ -20,6 +20,7 @@ Site: https://cavalry.run. Source: https://github.com/ThomasConway01/cavalry. Li
 - `cavalry review`: shows the last plan. `--list` lists all, `--why` explains the votes, `--target nginx --raw` prints only the rules, `--apply --dry-run` shows every step, `--apply` does it after a question.
 - `cavalry undo`: takes applied rules back.
 - `cavalry relay`: runs a meeting point on port 7474. `--open` lets everyone in.
+- `cavalry update`: gets the newest release, `--check` only looks. `join`, `watch` and `relay` do it by themselves, unless `auto_update = false` is in `config.toml`.
 - `cavalry invite`, `cavalry status`, `cavalry logs`, `cavalry stop`: the command for other machines, and what runs in the background.
 
 ## For agents

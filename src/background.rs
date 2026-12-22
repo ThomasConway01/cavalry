@@ -5,6 +5,7 @@
 //! terminal. The new process leaves a record once it works, and the first one
 //! waits for that, so problems show up right away and not in a log nobody reads.
 
+use std::convert::Infallible;
 use std::ffi::OsString;
 use std::fs::{self, File};
 use std::io::Write as _;
@@ -24,6 +25,9 @@ use crate::text::clean;
 
 /// Set for the detached process. The value is the name of its record.
 const MARKER: &str = "CAVALRY_BACKGROUND";
+/// Set after an update on Windows. The value is the process to wait for.
+#[cfg(windows)]
+const AFTER: &str = "CAVALRY_AFTER";
 const START_LIMIT: Duration = Duration::from_secs(30);
 
 /// A program that runs in the background.
@@ -110,21 +114,9 @@ pub fn launch(home: &Home, name: &str, secret: Option<&Secret>) -> Result<Record
     let crash_log = Log::open(log.clone())?.file;
 
     let program = std::env::current_exe().context("could not find the program itself")?;
-    let mut command = Command::new(program);
-    command
-        .args(background_args(std::env::args_os().skip(1)))
-        .env(MARKER, name)
-        .envs(secret.map(|secret| ("CAVALRY_SECRET", secret.reveal())))
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(crash_log);
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        const CREATE_NEW_PROCESS_GROUP: u32 = 0x0000_0200;
-        command.creation_flags(crate::process::CREATE_NO_WINDOW | CREATE_NEW_PROCESS_GROUP);
-        keep_handles_private()?;
-    }
+    let mut command = again(&program, secret);
+    command.env(MARKER, name);
+    hide(&mut command, crash_log)?;
     let mut child = command.spawn().context("could not start the background process")?;
 
     let started = Instant::now();
@@ -140,6 +132,49 @@ pub fn launch(home: &Home, name: &str, secret: Option<&Secret>) -> Result<Record
     }
     let _ = child.kill();
     bail!("cavalry {name} did not get ready, its log is {}", log.display())
+}
+
+/// The command that is running right now, with another program.
+fn again(program: &Path, secret: Option<&Secret>) -> Command {
+    let mut command = Command::new(program);
+    command
+        .args(background_args(std::env::args_os().skip(1)))
+        .envs(secret.map(|secret| ("CAVALRY_SECRET", secret.reveal())));
+    command
+}
+
+/// Cuts every tie to the terminal. Only a crash still shows up in the log.
+fn hide(command: &mut Command, crash_log: File) -> Result<()> {
+    command.stdin(Stdio::null()).stdout(Stdio::null()).stderr(crash_log);
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NEW_PROCESS_GROUP: u32 = 0x0000_0200;
+        command.creation_flags(crate::process::CREATE_NO_WINDOW | CREATE_NEW_PROCESS_GROUP);
+        keep_handles_private()?;
+    }
+    Ok(())
+}
+
+/// Continues as another program, with the same arguments and in the same
+/// process. It keeps its number, so whatever started it does not notice.
+#[cfg(unix)]
+pub fn restart(_: &Home, program: &Path, secret: Option<&Secret>) -> Result<Infallible> {
+    use std::os::unix::process::CommandExt;
+    Err(again(program, secret).exec().into())
+}
+
+/// Windows cannot do that. In the background a new process takes over, and it
+/// waits until this one has let go of its port. A terminal would not wait for it.
+#[cfg(windows)]
+pub fn restart(home: &Home, program: &Path, secret: Option<&Secret>) -> Result<Infallible> {
+    let Ok(name) = std::env::var(MARKER) else { bail!("because it runs in a terminal") };
+    let mut command = again(program, secret);
+    command.env(AFTER, std::process::id().to_string());
+    hide(&mut command, Log::open(log_path(home, &name))?.file)?;
+    command.spawn()?;
+    // Without cleaning up. The record belongs to the new process from now on.
+    std::process::exit(0)
 }
 
 /// Finds the error in the log of a process that ended, with its advice.
@@ -204,6 +239,13 @@ fn keep_handles_private() -> Result<()> {
 /// where to write instead, or `None` in the foreground.
 pub fn detach() -> Option<Log> {
     let name = std::env::var(MARKER).ok()?;
+    #[cfg(windows)]
+    if let Some(pid) = std::env::var(AFTER).ok().and_then(|pid| pid.parse().ok()) {
+        let asked = Instant::now();
+        while start_time(pid).is_some() && asked.elapsed() < Duration::from_secs(15) {
+            std::thread::sleep(Duration::from_millis(50));
+        }
+    }
     // Fails only when this process already leads a session, which is fine.
     #[cfg(unix)]
     let _ = rustix::process::setsid();

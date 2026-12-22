@@ -94,6 +94,12 @@ impl Relay {
         self.shared.state().hub.id()
     }
 
+    /// Tells whether nobody is under attack, also while the relay runs.
+    pub fn quiet(&self) -> impl Fn() -> bool + use<> {
+        let shared = self.shared.clone();
+        move || !shared.state().hub.is_busy()
+    }
+
     /// Serves until the future is dropped, which also ends every connection.
     pub async fn run(self) {
         let mut tick = interval(Duration::from_secs(1));

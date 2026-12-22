@@ -46,6 +46,17 @@ Every machine has an Ed25519 key in `~/.cavalry/node.key`, made on the first sta
 
 There is no forward secrecy. Whoever kept the encrypted messages, such as a relay, and learns the secret later, can read old incidents.
 
+## Updates
+
+Long running commands install new releases by themselves. That is the one thing that changes a machine without a question, so it has rules of its own:
+
+- A release has a list of its files, signed with an Ed25519 key that is not on GitHub. Taking over the GitHub account is not enough to publish an update.
+- The version is signed too, and only a higher one gets installed. Nobody can send you back to an old release.
+- The new program has to start on your machine before it takes the place of the old one.
+- Neither a relay nor a helper has any part in this.
+
+You trust whoever holds that key, as you did when you installed Cavalry. If you would rather look at each release first, set `auto_update = false`.
+
 ## What the count knows
 
 When a public relay counts a defended attack, it learns the kind: credential stuffing, injection, path traversal, or something else. A swarm with a secret only says "something else". The relay keeps totals for each day, and for one hour a keyed hash of the place the call came from, so that one attack is not counted twice. `count_defended = false` in `config.toml` turns it off.

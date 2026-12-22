@@ -1,7 +1,7 @@
 # Written by Thomas Conway
 [package]
 name = "cavalry"
-version = "1.0.0"
+version = "1.1.0"
 edition = "2024"
 rust-version = "1.88"
 authors = ["Thomas Conway"]
@@ -36,6 +36,10 @@ cli = [
     "dep:toml",
 ]
 
+[[example]]
+name = "sign"
+required-features = ["cli"]
+
 [[bin]]
 name = "cavalry"
 path = "src/main.rs"
@@ -56,7 +60,7 @@ clap = { version = "4.6", optional = true, features = ["derive", "env", "wrap_he
 console = { version = "0.16", optional = true }
 futures-util = { version = "0.3", optional = true, default-features = false, features = ["sink", "std"] }
 memchr = { version = "2.8", optional = true }
-reqwest = { version = "0.13", optional = true, default-features = false, features = ["json"] }
+reqwest = { version = "0.13", optional = true, default-features = false, features = ["json", "rustls-no-provider"] }
 rustls = { version = "0.23", optional = true, default-features = false, features = ["ring", "std", "tls12"] }
 rustls-platform-verifier = { version = "0.7", optional = true, default-features = false }
 sysinfo = { version = "0.38", optional = true, default-features = false, features = ["system"] }

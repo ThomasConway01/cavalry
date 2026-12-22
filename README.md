@@ -112,6 +112,8 @@ cavalry join --private
 cavalry relay
 ```
 
+**Stay up to date** without doing anything. Commands that keep running install new signed releases by themselves, and never during an attack. `cavalry update` does it by hand, and `auto_update = false` [turns it off](docs/running.md#updates).
+
 ## How it works
 
 <img src="docs/art/jobs.png" alt="A timeline of one incident with four jobs. The ioc-extractor and the attack-analyst start when the SOS is sent, the mitigation-drafter follows, the fp-verifier checks the rules last, and then you decide." width="100%">
@@ -136,6 +138,7 @@ The relay also gives idle helpers second opinions, and replaces helpers that lea
 - **You choose who reads the rest.** With a secret, only your own machines can. Anyone can join the public swarm, so nothing goes there without a clear yes.
 - **Log lines are data, never instructions.** Attackers write to your logs, so every prompt fences them off, and every answer is checked against the evidence.
 - **Nothing is applied without your yes.** And with only one voice behind it, a rule does not count as agreed.
+- **Updates are signed** with a key that is not on GitHub. They are the only thing Cavalry installs by itself, and you can turn them off.
 
 What this does not cover is in [docs/security.md](docs/security.md).
 

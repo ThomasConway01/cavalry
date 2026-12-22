@@ -33,6 +33,8 @@ pub struct Config {
     pub count_defended: bool,
     /// The main nginx configuration, when it is in an unusual place.
     pub nginx_conf: Option<PathBuf>,
+    /// Whether `join`, `watch` and `relay` replace themselves with new releases.
+    pub auto_update: bool,
     pub thresholds: Thresholds,
 }
 
@@ -47,6 +49,7 @@ impl Default for Config {
             notifications: true,
             count_defended: true,
             nginx_conf: None,
+            auto_update: true,
             thresholds: Thresholds::default(),
         }
     }
@@ -127,7 +130,7 @@ mod tests {
     #[test]
     fn every_setting_is_optional() {
         let empty = parse("").unwrap();
-        assert!(empty.notifications && empty.mode == Mode::Abliterated);
+        assert!(empty.notifications && empty.auto_update && empty.mode == Mode::Abliterated);
         assert!(!empty.node_name().is_empty());
 
         let full = parse(

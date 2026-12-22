@@ -128,6 +128,8 @@ nginx_conf = "/opt/nginx/nginx.conf"
 notifications = true
 # Tell the relay that an attack was stopped, for the number on cavalry.run.
 count_defended = true
+# Install new releases and restart, when nobody is under attack.
+auto_update = true
 
 # When to raise the alarm.
 [thresholds]
@@ -141,6 +143,16 @@ cooldown_secs = 300
 ```
 
 A mistake in this file stops the program with a message instead of being ignored.
+
+## Updates
+
+`cavalry join`, `watch` and `relay` look for a new release when they start and every six hours. They install it, wait until nobody is under attack, and go on as the new version. `cavalry update` does the same by hand, and `cavalry update --check` only looks. `auto_update = false` in `config.toml` turns it off.
+
+- The user that runs Cavalry has to be able to write to its folder. The install scripts choose one where that works. Otherwise run `sudo cavalry update`.
+- On Windows, a Cavalry in a terminal installs the new version and uses it from the next start. In the background it switches by itself.
+- A copy that you built from source, and the container, never replace themselves.
+
+What stops somebody else from sending you an update is in [security.md](security.md#updates).
 
 ## Files
 
@@ -165,6 +177,7 @@ Everything lives in `~/.cavalry`, readable only by you.
 | `CAVALRY_RELAY`, `CAVALRY_SECRET` | the relay and the secret, for containers and scripts |
 | `OLLAMA_HOST` | where Ollama runs, if not on `127.0.0.1:11434` |
 | `PORT` | the port of a relay |
+| `CAVALRY_UPDATES` | another place to get releases from, such as a mirror. They still need the right signature |
 
 ## Behind a proxy or a CDN
 

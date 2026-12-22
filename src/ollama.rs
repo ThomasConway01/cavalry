@@ -88,7 +88,11 @@ impl Ollama {
     pub fn new(host: Option<&str>) -> Result<Self> {
         let base = endpoint(host)?;
         // Ollama is local, so a system proxy would only get in the way.
-        let http = Client::builder().no_proxy().connect_timeout(Duration::from_secs(3)).build()?;
+        let http = Client::builder()
+            .no_proxy()
+            .tls_backend_preconfigured(crate::link::no_tls()?)
+            .connect_timeout(Duration::from_secs(3))
+            .build()?;
         Ok(Ollama { base, http })
     }
 
