@@ -41,6 +41,9 @@ pub fn run(app: &App) -> Result<()> {
     ] {
         ui.heading(what);
         for (name, about) in commands {
+            if name.contains("auto") && !crate::service::IS_SUPPORTED {
+                continue;
+            }
             ui.line(&format!("{}{}", pad(&command(name), 20), about));
         }
     }

@@ -48,7 +48,7 @@ const MINUTE: Duration = Duration::from_secs(60);
 While it is on, this machine helps others. When it is attacked itself, it blocks
 the attackers at once, calls the swarm, and puts the agreed rules in place. Nobody
 is asked, so every rule ends after 24 hours. Addresses in `never_block` are never
-blocked. It needs root, or an administrator on Windows.")]
+blocked. It needs root, and does not work on Windows yet.")]
 pub struct Args {
     /// Help and defend without asking, from now on
     #[arg(long, conflicts_with_all = ["off", "run"])]
@@ -87,7 +87,9 @@ fn status(app: &App) -> Result<()> {
     let is_on = service::is_installed();
     ui.title("Cavalry auto", "help others and defend this machine, without asking");
     let mut active = None;
-    if !is_on {
+    if !is_on && !service::IS_SUPPORTED {
+        ui.mark(Mark::Open, "Auto mode is off. It does not work on Windows yet");
+    } else if !is_on {
         ui.mark(Mark::Open, "Auto mode is off. Turn it on with `cavalry auto --on`");
     } else if app.home.is_system() {
         let record = background::find(&app.home, NAME);

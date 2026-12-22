@@ -93,7 +93,7 @@ cavalry join --watch --background
 
 Then `cavalry review --apply` shows every change, asks, and puts the agreed rules in place. `cavalry undo` takes them back.
 
-**Or hand it all over.** With auto mode this machine helps others day and night, blocks whoever attacks it, and calls the swarm, all without asking. It starts with the machine, and can message you through a Telegram bot. Every rule ends after 24 hours, and `cavalry auto --off` takes everything back. [What it may do](docs/running.md#auto-mode).
+**Or hand it all over.** With auto mode this machine helps others day and night, blocks whoever attacks it, and calls the swarm, all without asking. It starts with the machine, and can message you through a Telegram bot. Every rule ends after 24 hours, and `cavalry auto --off` takes everything back. For Linux and macOS, [not for Windows yet](docs/running.md#auto-mode). [What it may do](docs/running.md#auto-mode).
 
 ```bash
 cavalry auto --on

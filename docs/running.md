@@ -97,7 +97,9 @@ On Windows, press Win and R, open `shell:startup`, and put a shortcut to `cavalr
 
 ## Auto mode
 
-`cavalry auto --on` sets up a service that starts with the machine. It uses systemd, launchd or the Task Scheduler, and needs root or an administrator. `cavalry auto` shows whether it is on, and `cavalry auto --off` stops it and takes back every rule. It does this without asking:
+`cavalry auto --on` sets up a service that starts with the machine. It uses systemd or launchd, and needs root. `cavalry auto` shows whether it is on, and `cavalry auto --off` stops it and takes back every rule. It does this without asking:
+
+**Not on Windows yet.** Microsoft Defender takes a program that sets itself up like this for malware, stops it and deletes Cavalry. Since version 1.2.1 `cavalry auto --on` changes nothing there and says so. `cavalry join --watch --background` works, and warns you instead of blocking.
 
 1. **It helps others** in the swarm you joined last, or else in the public one. If Ollama is there it uses a model, otherwise the built-in rules.
 2. **It watches** the logs in the usual places, and the journal of sshd on Linux.

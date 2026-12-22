@@ -50,8 +50,20 @@ pub fn is_installed() -> bool {
     Path::new(place::DEFINITION).exists()
 }
 
-/// Fails early on a system that has none of the three.
+/// False where auto mode must not be set up. Microsoft Defender takes a program
+/// without a paid signature that starts itself with all rights for malware. It
+/// stops it halfway and deletes Cavalry, also the copy of the person.
+pub const IS_SUPPORTED: bool = !cfg!(windows);
+
+/// Fails early on a system where auto mode cannot work.
 pub fn check() -> Result<()> {
+    if !IS_SUPPORTED {
+        return Err(fail("Auto mode does not work on Windows yet, so nothing was changed")
+            .fix("Microsoft Defender takes it for malware and would delete Cavalry")
+            .fix("Help others and get a warning with `cavalry join --watch --background`")
+            .fix("Auto mode works on Linux and macOS")
+            .into());
+    }
     if cfg!(all(unix, not(target_os = "macos"))) && !Path::new("/run/systemd/system").exists() {
         return Err(fail("This system does not use systemd, so auto mode cannot start with it")
             .fix("Let your own init system run `cavalry auto --run` as root")

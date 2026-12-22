@@ -265,3 +265,16 @@ fn auto_mode_says_whether_it_is_on() {
     assert_eq!(code, 0);
     assert!(answer["on"].is_boolean(), "{answer}");
 }
+
+/// Microsoft Defender would delete Cavalry in the middle of it.
+#[cfg(windows)]
+#[test]
+fn auto_mode_changes_nothing_on_windows() {
+    let program = std::path::Path::new(r"C:\Program Files\Cavalry\cavalry.exe");
+    let written = || program.metadata().and_then(|file| file.modified()).ok();
+    let before = written();
+    let (code, answer) = Node::new().json(&["auto", "--on"]);
+    assert_ne!(code, 0);
+    assert!(answer.to_string().contains("nothing was changed"), "{answer}");
+    assert_eq!(written(), before);
+}

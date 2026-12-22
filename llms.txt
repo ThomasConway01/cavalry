@@ -17,7 +17,7 @@ Site: https://cavalry.run. Source: https://github.com/ThomasConway01/cavalry. Li
 - `cavalry join`: helps others, in the swarm of last time or else the public one. `--private` starts a swarm with a secret and prints the command for other machines. `--watch` also protects this machine. `--background` keeps it running. `--engine rules` works without a model. `--mode defensive` takes stock models. `--model NAME` takes a certain one.
 - `cavalry sos --log FILE`: asks for help with an attack now. `-` reads standard input. `--preview` prints what would be shared and sends nothing. `--public` allows the public swarm.
 - `cavalry watch --log FILE`: follows logs and calls for help when an attack starts. It saves a plan and never changes the machine.
-- `cavalry auto --on`: sets up a service that helps others, blocks attackers without asking and calls the swarm. Needs root. `--public` lets it call the public swarm. `cavalry auto` shows whether it is on, and `cavalry auto --off` stops it and takes back every rule. `--on` also asks for a Telegram bot, for messages.
+- `cavalry auto --on`: sets up a service that helps others, blocks attackers without asking and calls the swarm. Needs root. Not on Windows yet, where it changes nothing and fails. `--public` lets it call the public swarm. `cavalry auto` shows whether it is on, and `cavalry auto --off` stops it and takes back every rule. `--on` also asks for a Telegram bot, for messages.
 - `cavalry review`: shows the last plan. `--list` lists all, `--why` explains the votes, `--target nginx --raw` prints only the rules, `--apply --dry-run` shows every step, `--apply` does it after a question.
 - `cavalry undo`: takes applied rules back.
 - `cavalry relay`: runs a meeting point on port 7474. `--open` lets everyone in.
