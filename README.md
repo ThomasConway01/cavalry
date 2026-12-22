@@ -22,28 +22,26 @@ One file, written in Rust. No account, and no AI service that reads your logs.
 On Linux and macOS:
 
 ```bash
-# Written by Thomas Conway
 curl -fsSL https://cavalry.run/install.sh | sh
 ```
 
 On Windows, in PowerShell:
 
 ```powershell
-# Written by Thomas Conway
 irm https://cavalry.run/install.ps1 | iex
 ```
+
+Both put one file into your user folder and add that folder to your PATH. Open a new terminal afterwards.
 
 Or build it yourself with Rust:
 
 ```bash
-# Written by Thomas Conway
 cargo install --locked --git https://github.com/ThomasConway01/cavalry
 ```
 
 Then play a whole attack on this one machine:
 
 ```bash
-# Written by Thomas Conway
 cavalry simulate
 ```
 
@@ -78,21 +76,18 @@ A shop is hit by credential stuffing, SQL injection and path traversal, and thre
 **Help others.** This picks the best model for your GPU, downloads it with [Ollama](https://ollama.com), and joins the public swarm. You get a notification when your machine helps someone. With `--background` it keeps running after you close the terminal.
 
 ```bash
-# Written by Thomas Conway
 cavalry join
 ```
 
 **Call for help** when your own server is hit. It shows what it took out of the log, and asks before strangers get to read the rest. `--preview` prints every line that would be shared.
 
 ```bash
-# Written by Thomas Conway
 cavalry sos --log /var/log/nginx/access.log
 ```
 
 **Or let it notice by itself.** This helps others, follows the logs of this machine, and calls for help the moment an attack starts.
 
 ```bash
-# Written by Thomas Conway
 cavalry join --watch --background
 ```
 
@@ -101,14 +96,12 @@ Then `cavalry review --apply` shows every change, asks, and puts the agreed rule
 **Keep it among your own machines.** `--private` starts a swarm with a secret and prints the command for the other machines. Not even the relay can read what they tell each other.
 
 ```bash
-# Written by Thomas Conway
 cavalry join --private
 ```
 
 **Run the meeting point yourself**, at home, on Tailscale or on a server. It prints the command to join, too.
 
 ```bash
-# Written by Thomas Conway
 cavalry relay
 ```
 

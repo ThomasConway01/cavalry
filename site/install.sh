@@ -6,8 +6,9 @@
 #     curl -fsSL https://cavalry.run/install.sh | sh
 #
 # It downloads the newest release from GitHub, compares it with the published
-# checksum, and puts one file into ~/.local/bin. CAVALRY_BIN names another folder,
-# CAVALRY_VERSION another release, such as v1.0.0.
+# checksum, puts one file into ~/.local/bin, and adds that folder to your PATH.
+# CAVALRY_BIN names another folder, and then your PATH stays as it is.
+# CAVALRY_VERSION names another release, such as v1.0.0.
 set -eu
 
 releases=https://github.com/ThomasConway01/cavalry/releases
@@ -33,6 +34,34 @@ checksum() {
     else
         shasum -a 256 "$1"
     fi | cut -d ' ' -f 1
+}
+
+# Prints the file that the shell of this user reads when it starts.
+startup_file() {
+    case "${SHELL:-}" in
+        */zsh) echo "${ZDOTDIR:-$HOME}/.zshrc" ;;
+        */fish) echo "${XDG_CONFIG_HOME:-$HOME/.config}/fish/config.fish" ;;
+        */bash)
+            if [ "$(uname -s)" != Darwin ]; then
+                echo "$HOME/.bashrc"
+                return
+            fi
+            # A terminal on macOS reads only the first of these that exists.
+            for name in .bash_profile .bash_login .profile; do
+                if [ -e "$HOME/$name" ]; then
+                    echo "$HOME/$name"
+                    return
+                fi
+            done
+            echo "$HOME/.bash_profile"
+            ;;
+    esac
+}
+
+# Adds a line to a file, unless it is there already.
+add_line() {
+    if grep -qsxF "$2" "$1"; then return; fi
+    { mkdir -p "$(dirname "$1")" && printf '\n# Added by the installer of Cavalry\n%s\n' "$2" >>"$1"; } 2>/dev/null
 }
 
 main() {
@@ -66,9 +95,33 @@ main() {
     install -m 755 "$folder/cavalry" "$bin/cavalry"
     echo "Installed $("$bin/cavalry" --version) in $bin"
     case ":$PATH:" in
-        *":$bin:"*) echo "Try it: cavalry simulate" ;;
-        *) echo "Add $bin to your PATH, then try it: cavalry simulate" ;;
+        *":$bin:"*)
+            echo "Try it: cavalry simulate"
+            return
+            ;;
     esac
+    if [ -n "${CAVALRY_BIN:-}" ]; then
+        echo "Add $bin to your PATH, then try it: cavalry simulate"
+        return
+    fi
+
+    # The shell fills in the variables later, not this script.
+    # shellcheck disable=SC2016
+    case "${SHELL:-}" in
+        */fish) line='fish_add_path --path --append "$HOME/.local/bin"' ;;
+        *) line='export PATH="$PATH:$HOME/.local/bin"' ;;
+    esac
+    startup=$(startup_file)
+    if [ -n "$startup" ] && add_line "$startup" "$line"; then
+        echo "Added that folder to your PATH in $startup"
+        echo "New terminals know it. For this one, run:"
+    else
+        echo "That folder is not in your PATH yet. Run this, and add it to the startup file of your shell:"
+    fi
+    echo
+    echo "    $line"
+    echo
+    echo "Then try it: cavalry simulate"
 }
 
 # Everything is in a function, so a download that stops halfway does nothing.

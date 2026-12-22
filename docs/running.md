@@ -5,7 +5,6 @@
 A relay passes messages on and hands out work. It needs no GPU, and the smallest server is enough.
 
 ```bash
-# Written by Thomas Conway
 cavalry relay
 ```
 
@@ -21,14 +20,12 @@ Two other ways to decide who gets in:
 Give it a certificate:
 
 ```bash
-# Written by Thomas Conway
 cavalry relay --listen 0.0.0.0:443 --tls-cert fullchain.pem --tls-key privkey.pem
 ```
 
 Or put it behind a web server that has one. This is all Caddy needs:
 
 ```caddyfile
-# Written by Thomas Conway
 relay.example.com {
     reverse_proxy 127.0.0.1:7474
 }
@@ -39,7 +36,6 @@ A proxy on a private address may name the real address of a visitor in `X-Forwar
 ### In a container
 
 ```bash
-# Written by Thomas Conway
 docker build -t cavalry .
 docker run -d --restart always -p 7474:7474 -v cavalry:/data cavalry relay --open
 ```
@@ -51,7 +47,6 @@ The key of the relay lives in `/data`. Machines remember it, so keep the volume.
 The folder [`cloudflare`](../cloudflare) has the relay behind `relay.cavalry.run`, as a Worker with one Durable Object. It sleeps while nothing happens and keeps every connection open, so it fits into the free plan. To run your own, change the host in `wrangler.toml`:
 
 ```bash
-# Written by Thomas Conway
 cargo install --locked worker-build
 cd cloudflare
 npx wrangler deploy
@@ -64,7 +59,6 @@ npx wrangler deploy
 On Linux, as `/etc/systemd/system/cavalry.service`, followed by `sudo systemctl enable --now cavalry`:
 
 ```ini
-# Written by Thomas Conway
 [Unit]
 Description=Cavalry
 Wants=network-online.target
@@ -84,7 +78,6 @@ WantedBy=multi-user.target
 On macOS, this writes a LaunchAgent and starts it:
 
 ```bash
-# Written by Thomas Conway
 cat > ~/Library/LaunchAgents/run.cavalry.plist <<EOF
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -107,8 +100,6 @@ On Windows, press Win and R, open `shell:startup`, and put a shortcut to `cavalr
 `~/.cavalry/config.toml` is optional, and so is every line in it. These are all of them. The thresholds show the defaults.
 
 ```toml
-# Written by Thomas Conway
-
 # What other people see. The default is the name of the machine, or a neutral
 # name like node-4f1a in the public swarm.
 name = "web-01"

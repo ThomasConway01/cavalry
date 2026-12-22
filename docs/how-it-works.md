@@ -3,7 +3,6 @@
 ## The path of an incident
 
 ```mermaid
-%% Written by Thomas Conway
 sequenceDiagram
     participant W as Attacked machine
     participant R as Relay

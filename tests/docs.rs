@@ -56,12 +56,16 @@ fn links_lead_somewhere() {
     }
 }
 
+/// zsh, which macOS uses, takes a pasted comment for a command.
 #[test]
-fn code_blocks_name_their_author() {
+fn commands_can_be_pasted() {
     for page in PAGES {
-        for (language, code) in blocks(&read(page)) {
-            let first = code.lines().next().unwrap();
-            assert!(first.contains("Written by Thomas Conway"), "{page}: {language} {first:?}");
+        for (_, code) in blocks(&read(page)).into_iter().filter(|(language, _)| *language == "bash")
+        {
+            assert!(
+                !code.lines().any(|line| line.starts_with('#') || line.contains(" # ")),
+                "{page}: {code}"
+            );
         }
     }
 }

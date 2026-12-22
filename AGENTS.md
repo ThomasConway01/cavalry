@@ -7,16 +7,17 @@ Cavalry is one Rust binary. A machine under attack redacts its log and sends it 
 ## Commands
 
 ```bash
-# Written by Thomas Conway
-cargo run -- simulate                         # the whole flow on one machine, under a second
-cargo test                                    # everything that needs no setup
-cargo fmt && cargo clippy --all-targets       # both have to be clean
+cargo run -- simulate
+cargo test
+cargo fmt
+cargo clippy --all-targets
 ```
+
+The first one plays the whole flow on one machine, in under a second. The tests need no setup. The last two have to be clean.
 
 The relay also builds without an operating system, for Cloudflare. After changing one of the modules it shares, run this too:
 
 ```bash
-# Written by Thomas Conway
 cargo clippy --lib --no-default-features --target wasm32-unknown-unknown
 ```
 
@@ -58,7 +59,8 @@ Without `update.json` nobody gets the update. A build only updates itself if `CA
 
 ## Style
 
-- Every file starts with a comment that names the author: `Written by Thomas Conway`. So does every code block in the docs. JSON files are the exception.
+- Every file starts with a comment that names the author: `Written by Thomas Conway`. JSON files are the exception.
+- Commands in the docs have no comments. The shell of macOS takes a pasted `#` for a command.
 - Plain words and short sentences, in comments, messages and docs. No em dashes. Comments say why, not what.
 - Errors say what went wrong and what to do next, through `src/fail.rs`.
 - Names of tests are sentences: `a_helper_cannot_block_a_visitor`. Parts that decide something do no I/O, so tests need no network and no clock.
