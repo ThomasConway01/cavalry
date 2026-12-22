@@ -10,19 +10,24 @@ use cavalry::consensus::{self, Standing};
 use cavalry::crypto::{Keyring, NodeId, Secret};
 use cavalry::engine::Engine;
 use cavalry::helper::{Event, Helper};
-use cavalry::link::{Address, Card, KnownRelays, Link, OpenError};
+use cavalry::link::{Address, Card, KnownRelays, Link, Member, OpenError};
 use cavalry::logs::analyze::{Context, analyze};
+use cavalry::logs::detect::{Alarm, Thresholds};
 use cavalry::logs::synthetic::{INJECTION, STUFFING, attack_log};
 use cavalry::proposal::Role;
 use cavalry::relay::{Admission, Relay, Settings};
 use cavalry::rescue::{Limits, Outcome, call_for_help};
 use cavalry::safety::Guardrails;
+use cavalry::watch::{self, Source};
 use tokio::sync::mpsc::{UnboundedReceiver, unbounded_channel};
 use tokio::task::JoinHandle;
 use tokio::time::timeout;
 
-const LIMITS: Limits =
-    Limits { first_helper: Duration::from_secs(3), total: Duration::from_secs(20) };
+const LIMITS: Limits = Limits {
+    relay: Duration::ZERO,
+    first_helper: Duration::from_secs(3),
+    total: Duration::from_secs(20),
+};
 
 fn keys(secret: Option<&Secret>) -> Keyring {
     Keyring::generate(secret.cloned()).unwrap()
@@ -39,16 +44,17 @@ fn local() -> SocketAddr {
     "127.0.0.1:0".parse().unwrap()
 }
 
-fn helper(address: &Address, name: &str, keys: Keyring) -> (JoinHandle<()>, UnboundedReceiver<Event>) {
+fn member(address: &Address, name: &str, keys: Keyring) -> Member {
+    Member { address: address.clone(), keys: Arc::new(keys), name: name.into(), known: None }
+}
+
+fn helper(
+    address: &Address,
+    name: &str,
+    keys: Keyring,
+) -> (JoinHandle<()>, UnboundedReceiver<Event>) {
     let (events, receiver) = unbounded_channel();
-    let helper = Helper {
-        address: address.clone(),
-        keys: Arc::new(keys),
-        name: name.into(),
-        engine: Engine::Rules,
-        tier_gb: 8,
-        known: None,
-    };
+    let helper = Helper { member: member(address, name, keys), engine: Engine::Rules, tier_gb: 8 };
     (tokio::spawn(async move { helper.run(events).await.unwrap() }), receiver)
 }
 
@@ -77,7 +83,7 @@ async fn sos(address: &Address, keys: &Keyring, log: &str) -> Outcome {
     };
     let incident = analyze(log).bundle(context, 90).unwrap();
     let mut link = victim(address, keys).await.map_err(anyhow::Error::from).unwrap();
-    call_for_help(&mut link, keys, &incident, LIMITS, |_, _| ()).await.unwrap()
+    call_for_help(&mut link, keys, &incident, LIMITS, |_, _| true).await.unwrap()
 }
 
 #[tokio::test]
@@ -231,4 +237,49 @@ async fn an_unreachable_relay_says_what_to_do() {
     let address: Address = format!("127.0.0.1:{port}").parse().unwrap();
     let reason = why(victim(&address, &keys(None)).await);
     assert!(reason.contains("Could not reach the relay"), "{reason}");
+}
+
+/// A log that grows into an attack ends in a plan, without anyone asking.
+#[tokio::test]
+async fn the_watcher_calls_the_swarm_on_its_own() {
+    let secret = Secret::generate().unwrap();
+    let (address, _relay) = relay(Admission::Swarm(secret.swarm()), local()).await;
+    let mut helpers = Vec::new();
+    for name in ["gpu-box", "mac-studio"] {
+        let (task, mut events) = helper(&address, name, keys(Some(&secret)));
+        connected(&mut events).await;
+        helpers.push((task, events));
+    }
+
+    let dir = tempfile::tempdir().unwrap();
+    let log = dir.path().join("nginx-access.log");
+    std::fs::write(&log, "").unwrap();
+    let settings = watch::Settings {
+        node: "web-01".into(),
+        logs: vec![log.clone()],
+        member: Some(member(&address, "web-01", keys(Some(&secret)))),
+        rails: Guardrails::default(),
+        limits: LIMITS,
+    };
+    let (events, mut seen) = unbounded_channel();
+    let source = Source::open(log.clone()).unwrap();
+    let watcher = tokio::spawn(watch::run(vec![source], Thresholds::default(), settings, events));
+
+    let text = attack_log(90);
+    let calm: String = text.lines().take(100).map(|line| format!("{line}\n")).collect();
+    std::fs::write(&log, &calm).unwrap();
+    assert!(timeout(Duration::from_secs(1), seen.recv()).await.is_err(), "normal traffic is quiet");
+
+    std::fs::write(&log, &text).unwrap();
+    let mut next = async || timeout(Duration::from_secs(20), seen.recv()).await.unwrap().unwrap();
+    let watch::Event::Alarm(Alarm { reasons, .. }) = next().await else {
+        panic!("expected an alarm")
+    };
+    assert!(reasons.iter().any(|r| r.contains("failed logins")), "{reasons:?}");
+    let watch::Event::Answered(response) = next().await else { panic!("expected an answer") };
+    assert!(response.problem.is_none());
+    assert_eq!(response.report.incident.trigger, Trigger::Watch);
+    assert_eq!(response.report.helpers.len(), 2);
+    assert!(response.report.plan.agreed().len() >= 4);
+    watcher.abort();
 }

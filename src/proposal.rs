@@ -43,6 +43,11 @@ impl Role {
     }
 
     /// How much reasoning the role needs. Heavier roles go to bigger GPUs.
+    /// Whoever answers for this role has a say in which rules are good.
+    pub fn judges_rules(self) -> bool {
+        self != Role::AttackAnalyst
+    }
+
     pub fn weight(self) -> u32 {
         match self {
             Role::AttackAnalyst => 4,
@@ -104,11 +109,23 @@ pub struct MitigationProposal {
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Indicator {
-    Ip { value: IpAddr, reason: String },
-    UserAgent { value: String, reason: String },
-    Endpoint { value: String, reason: String },
+    Ip {
+        value: IpAddr,
+        reason: String,
+    },
+    UserAgent {
+        value: String,
+        reason: String,
+    },
+    Endpoint {
+        value: String,
+        reason: String,
+    },
     /// Requests that carry the payload of an attack class.
-    Signature { value: AttackClass, reason: String },
+    Signature {
+        value: AttackClass,
+        reason: String,
+    },
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -300,7 +317,10 @@ mod tests {
     }
 
     fn block(ip: &str) -> ProposedAction {
-        ProposedAction { action: Action::block_ip(ip.parse().unwrap()), reason: "SQL injection".into() }
+        ProposedAction {
+            action: Action::block_ip(ip.parse().unwrap()),
+            reason: "SQL injection".into(),
+        }
     }
 
     fn schema() -> jsonschema::Validator {
@@ -387,8 +407,14 @@ mod tests {
             ("wrong schema version", edit("/schema", "cavalry/proposal/v9".into())),
             ("unknown role", edit("/role", "root-shell".into())),
             ("malformed incident id", edit("/incident_id", "../../etc/passwd".into())),
-            ("unknown action", edit("/actions/0/action", serde_json::json!({"kind": "shell", "run": "id"}))),
-            ("command after an address", edit("/actions/0/action/target", "203.0.113.7/32; id".into())),
+            (
+                "unknown action",
+                edit("/actions/0/action", serde_json::json!({"kind": "shell", "run": "id"})),
+            ),
+            (
+                "command after an address",
+                edit("/actions/0/action/target", "203.0.113.7/32; id".into()),
+            ),
             ("block everything", edit("/actions/0/action/target", "0.0.0.0/0".into())),
             ("syntax in a path", edit("/actions/2/action/path", "/login\"; return 200 \"".into())),
             ("absurd rate", edit("/actions/2/action/per_minute", 0.into())),

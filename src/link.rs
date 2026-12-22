@@ -28,7 +28,7 @@ use crate::home::write_private;
 use crate::protocol::{self, Capability, DEFAULT_PORT, Hello, ToNode, ToRelay, Welcome};
 use crate::relay::config;
 use crate::safety::is_private;
-use crate::text::clean;
+use crate::text::{clean, prose};
 
 const CONNECT_LIMIT: Duration = Duration::from_secs(10);
 const PING_EVERY: Duration = Duration::from_secs(20);
@@ -60,7 +60,10 @@ impl FromStr for Address {
         };
         let (host, port) = split_port(authority)?;
         let valid = |c: char| c.is_ascii_alphanumeric() || ".-_:".contains(c);
-        if host.is_empty() || !host.chars().all(valid) || !path.chars().all(|c| c.is_ascii_graphic()) {
+        if host.is_empty()
+            || !host.chars().all(valid)
+            || !path.chars().all(|c| c.is_ascii_graphic())
+        {
             bail!("{:?} is not a relay address", clean(text, 80));
         }
         // A name on the internet gets TLS. Everything else is a machine that
@@ -96,13 +99,16 @@ fn split_port(authority: &str) -> Result<(String, Option<u16>)> {
 fn is_public_name(host: &str) -> bool {
     let host = host.to_lowercase();
     let private = [".local", ".lan", ".internal", ".home.arpa", ".ts.net", ".localhost"];
-    host.contains('.') && host.parse::<IpAddr>().is_err() && !private.iter().any(|p| host.ends_with(p))
+    host.contains('.')
+        && host.parse::<IpAddr>().is_err()
+        && !private.iter().any(|p| host.ends_with(p))
 }
 
 impl fmt::Display for Address {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let scheme = if self.tls { "wss" } else { "ws" };
-        let host = if self.host.contains(':') { format!("[{}]", self.host) } else { self.host.clone() };
+        let host =
+            if self.host.contains(':') { format!("[{}]", self.host) } else { self.host.clone() };
         write!(f, "{scheme}://{host}")?;
         if self.port != if self.tls { 443 } else { 80 } {
             write!(f, ":{}", self.port)?;
@@ -112,6 +118,10 @@ impl fmt::Display for Address {
 }
 
 impl Address {
+    pub fn new(tls: bool, host: String, port: u16) -> Self {
+        Address { tls, host, port, path: "/".into() }
+    }
+
     /// True when someone between here and the relay could read the traffic.
     pub fn is_exposed(&self) -> bool {
         let private = self.host.parse::<IpAddr>().map_or(!is_public_name(&self.host), is_private);
@@ -130,11 +140,13 @@ impl KnownRelays {
         let name = address.to_string();
         match known.get(&name) {
             Some(expected) if *expected == relay => Ok(()),
-            Some(_) => Err(fail(format!("The relay at {address} has a different key than last time"))
-                .fix("If you set it up again, remove its line and retry")
-                .fix(format!("The lines are in {}", self.0.display()))
-                .exit(Exit::Relay)
-                .into()),
+            Some(_) => {
+                Err(fail(format!("The relay at {address} has a different key than last time"))
+                    .fix("If you set it up again, remove its line and retry")
+                    .fix(format!("The lines are in {}", self.0.display()))
+                    .exit(Exit::Relay)
+                    .into())
+            }
             None => {
                 known.insert(name, relay);
                 write_private(&self.0, serde_json::to_string_pretty(&known)?.as_bytes())
@@ -157,6 +169,23 @@ impl KnownRelays {
 pub struct Card {
     pub name: String,
     pub helper: Option<Capability>,
+}
+
+/// A node as a member of its swarm: who it is, and where the swarm meets.
+#[derive(Clone)]
+pub struct Member {
+    pub address: Address,
+    pub keys: Arc<Keyring>,
+    pub name: String,
+    pub known: Option<KnownRelays>,
+}
+
+impl Member {
+    /// Connects to call for help, or to help when `helper` says with what.
+    pub async fn connect(&self, helper: Option<Capability>) -> Result<Link, OpenError> {
+        let card = Card { name: self.name.clone(), helper };
+        Link::open(&self.address, &self.keys, &card, self.known.as_ref()).await
+    }
 }
 
 /// Why a connection could not be made.
@@ -210,7 +239,8 @@ impl Link {
                 }
                 false => Box::new(stream),
             };
-            let (socket, _) = client_async_with_config(address.to_string(), stream, Some(config())).await?;
+            let (socket, _) =
+                client_async_with_config(address.to_string(), stream, Some(config())).await?;
             anyhow::Ok(socket)
         };
         let socket = timeout(CONNECT_LIMIT, connect)
@@ -232,11 +262,14 @@ impl Link {
         let lost = |e: anyhow::Error| OpenError::Unreachable(e.context("the relay hung up"));
         let fatal = |what: String| OpenError::Denied(fail(what).exit(Exit::Relay).into());
 
-        let ToNode::Challenge { protocol, relay, nonce } = read(&mut socket).await.map_err(lost)? else {
+        let ToNode::Challenge { protocol, relay, nonce } = read(&mut socket).await.map_err(lost)?
+        else {
             return Err(fatal(format!("{address} is not a Cavalry relay")));
         };
         if protocol != protocol::VERSION {
-            return Err(fatal("The relay speaks another version, update Cavalry on both sides".into()));
+            return Err(fatal(
+                "The relay speaks another version, update Cavalry on both sides".into(),
+            ));
         }
         if let Some(known) = known {
             known.check(address, relay).map_err(OpenError::Denied)?;
@@ -289,7 +322,7 @@ impl Link {
 /// The relay's reason, as an error with a next step.
 pub fn denied(reason: &str) -> OpenError {
     OpenError::Denied(
-        fail(format!("The relay said no, {}", clean(reason, 200)))
+        fail(format!("The relay said no, {}", prose(reason, 200)))
             .fix("Run `cavalry invite` on a machine that is already in the swarm")
             .exit(Exit::Relay)
             .into(),
@@ -359,14 +392,20 @@ async fn write(socket: &mut WebSocketStream<Box<dyn Stream>>, message: &ToRelay)
     Ok(timeout(PING_EVERY, socket.send(Message::text(text))).await??)
 }
 
+/// The cryptography behind TLS, for nodes and for a relay with a certificate.
+///
+/// It is deprecated for its lack of post-quantum key exchange. TLS only hides
+/// names and timing here. Incidents are encrypted with a key that both sides
+/// derive from the swarm secret, which no recorded handshake can give away.
+pub fn tls_provider() -> Arc<rustls::crypto::CryptoProvider> {
+    #[allow(deprecated)]
+    let provider = rustls::crypto::ring::default_provider();
+    Arc::new(provider)
+}
+
 /// Trusts the certificates the operating system trusts.
 fn tls_config() -> Result<Arc<ClientConfig>> {
-    // Deprecated for its lack of post-quantum key exchange. TLS only hides names
-    // and timing here. Incidents are encrypted with a key that both sides derive
-    // from the swarm secret, which no recorded handshake can give away.
-    #[allow(deprecated)]
-    let provider = Arc::new(rustls::crypto::ring::default_provider());
-    let config = ClientConfig::builder_with_provider(provider)
+    let config = ClientConfig::builder_with_provider(tls_provider())
         .with_safe_default_protocol_versions()?
         .with_platform_verifier()?
         .with_no_client_auth();

@@ -74,14 +74,24 @@ pub enum TaskState {
     Done,
     /// The task goes to someone else, if there is anyone.
     Failed(String),
+    /// The helper got something more urgent. Someone else has this role too.
+    Moved,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]
 pub enum ToNode {
-    Challenge { protocol: u32, relay: NodeId, nonce: String },
-    Welcome { welcome: Signed },
-    Denied { reason: String },
+    Challenge {
+        protocol: u32,
+        relay: NodeId,
+        nonce: String,
+    },
+    Welcome {
+        welcome: Signed,
+    },
+    Denied {
+        reason: String,
+    },
 
     // To a helper.
     Assign {
@@ -93,13 +103,31 @@ pub enum ToNode {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         rules: Option<Signed>,
     },
-    Cancel { task_id: String },
+    Cancel {
+        task_id: String,
+    },
 
     // To the attacked node.
-    Accepted { incident_id: IncidentId, helpers: usize },
-    Task { incident_id: IncidentId, task_id: String, role: Role, peer: Peer, state: TaskState },
-    Proposal { incident_id: IncidentId, task_id: String, proposal: Signed },
-    Refused { incident_id: IncidentId, reason: String },
+    Accepted {
+        incident_id: IncidentId,
+        helpers: usize,
+    },
+    Task {
+        incident_id: IncidentId,
+        task_id: String,
+        role: Role,
+        peer: Peer,
+        state: TaskState,
+    },
+    Proposal {
+        incident_id: IncidentId,
+        task_id: String,
+        proposal: Signed,
+    },
+    Refused {
+        incident_id: IncidentId,
+        reason: String,
+    },
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -112,15 +140,32 @@ pub enum ToRelay {
     },
 
     // From an attacked node.
-    Sos { incident_id: IncidentId, incident: Signed },
-    Rules { incident_id: IncidentId, rules: Signed },
+    Sos {
+        incident_id: IncidentId,
+        incident: Signed,
+    },
+    Rules {
+        incident_id: IncidentId,
+        rules: Signed,
+    },
     /// The incident is over, or the node has what it needs.
-    Close { incident_id: IncidentId },
+    Close {
+        incident_id: IncidentId,
+    },
 
     // From a helper.
-    Progress { task_id: String, phase: Phase },
-    Proposal { task_id: String, proposal: Signed },
-    Failed { task_id: String, reason: String },
+    Progress {
+        task_id: String,
+        phase: Phase,
+    },
+    Proposal {
+        task_id: String,
+        proposal: Signed,
+    },
+    Failed {
+        task_id: String,
+        reason: String,
+    },
 }
 
 impl Hello {

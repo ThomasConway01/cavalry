@@ -54,6 +54,18 @@ fn shorten(out: &mut String) {
     out.push('…');
 }
 
+/// What a model or another person wrote. Text in backticks would look like a
+/// command to type, so it gets quotes. Long text ends after a whole sentence.
+pub fn prose(text: &str, max: usize) -> String {
+    let text = clean(text, text.len()).replace('`', "'");
+    let Some((end, _)) = text.char_indices().nth(max) else { return text };
+    let stop = text[..end].rmatch_indices(". ").map(|(at, _)| at + 1).next();
+    match stop.or_else(|| text[..end].ends_with('.').then_some(end)) {
+        Some(stop) if stop > end / 3 => text[..stop].to_owned(),
+        _ => clean(&text, max),
+    }
+}
+
 /// `1234567` becomes `1,234,567`.
 pub fn thousands(n: u64) -> String {
     let digits = n.to_string();
@@ -98,6 +110,18 @@ mod tests {
         assert_eq!(clean("ééééé", 3), "éé…");
         assert_eq!(clean("abc", 3), "abc");
         assert_eq!(clean("", 3), "");
+    }
+
+    #[test]
+    fn prose_cannot_pose_as_a_command_and_ends_well() {
+        assert_eq!(prose("Now run `rm -rf /`\x1b[1m.", 80), "Now run 'rm -rf /'.");
+        assert_eq!(prose("One thing. Two things. Three", 24), "One thing. Two things.");
+        assert_eq!(
+            prose("One thing. And a very long sentence", 34),
+            "One thing. And a very long senten…"
+        );
+        assert_eq!(prose("Ünïcödé. Ünïcödé.", 9), "Ünïcödé.");
+        assert_eq!(prose("", 5), "");
     }
 
     #[test]

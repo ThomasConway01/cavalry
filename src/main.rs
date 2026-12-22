@@ -1,2 +1,4 @@
 // Written by Thomas Conway
-fn main() {}
+fn main() -> std::process::ExitCode {
+    cavalry::cli::main()
+}

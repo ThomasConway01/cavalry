@@ -44,9 +44,9 @@ impl PublicKey {
     }
 
     fn verify(&self, message: &[u8], signature: &str) -> bool {
-        HEXLOWER
-            .decode(signature.as_bytes())
-            .is_ok_and(|bytes| UnparsedPublicKey::new(&ED25519, &self.0).verify(message, &bytes).is_ok())
+        HEXLOWER.decode(signature.as_bytes()).is_ok_and(|bytes| {
+            UnparsedPublicKey::new(&ED25519, &self.0).verify(message, &bytes).is_ok()
+        })
     }
 }
 
@@ -128,11 +128,15 @@ struct SigningKey(Ed25519KeyPair);
 
 impl SigningKey {
     fn from_seed(seed: &[u8; 32]) -> Self {
-        SigningKey(Ed25519KeyPair::from_seed_unchecked(seed).expect("any 32 bytes are a valid seed"))
+        SigningKey(
+            Ed25519KeyPair::from_seed_unchecked(seed).expect("any 32 bytes are a valid seed"),
+        )
     }
 
     fn public(&self) -> PublicKey {
-        PublicKey(self.0.public_key().as_ref().try_into().expect("Ed25519 public keys are 32 bytes"))
+        PublicKey(
+            self.0.public_key().as_ref().try_into().expect("Ed25519 public keys are 32 bytes"),
+        )
     }
 
     fn sign(&self, purpose: Purpose, payload: &str) -> String {
@@ -161,7 +165,8 @@ impl Signed {
 
     /// Checks the signature first, and only then parses the payload.
     pub fn read<T: DeserializeOwned>(&self, purpose: Purpose) -> Result<T> {
-        serde_json::from_str(self.verify(purpose)?).context("the signed payload has the wrong shape")
+        serde_json::from_str(self.verify(purpose)?)
+            .context("the signed payload has the wrong shape")
     }
 }
 
@@ -398,7 +403,9 @@ impl Keyring {
 
 fn random_bytes<const N: usize>() -> Result<[u8; N]> {
     let mut bytes = [0u8; N];
-    SystemRandom::new().fill(&mut bytes).map_err(|_| anyhow!("the system random generator failed"))?;
+    SystemRandom::new()
+        .fill(&mut bytes)
+        .map_err(|_| anyhow!("the system random generator failed"))?;
     Ok(bytes)
 }
 
@@ -430,7 +437,9 @@ mod tests {
         let sealed = alice.seal(Purpose::Incident, &"GET /.env from 203.0.113.7").unwrap();
         assert!(!sealed.payload.contains("203.0.113.7"), "the payload must not be readable");
         assert!(swarm().0.open::<String>(Purpose::Incident, &sealed).is_err());
-        assert!(Keyring::generate(None).unwrap().open::<String>(Purpose::Incident, &sealed).is_err());
+        assert!(
+            Keyring::generate(None).unwrap().open::<String>(Purpose::Incident, &sealed).is_err()
+        );
     }
 
     #[test]

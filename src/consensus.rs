@@ -16,7 +16,7 @@ use crate::logs::analyze::{Analysis, Replay};
 use crate::proposal::{EngineInfo, Verdict};
 use crate::rescue::Received;
 use crate::safety::Guardrails;
-use crate::text::{clean, thousands};
+use crate::text::{prose, thousands};
 
 /// How many helpers have to stand behind a rule.
 pub const QUORUM: usize = 2;
@@ -131,7 +131,9 @@ fn collect(received: &[Received]) -> Vec<Draft> {
     // Opinions about rules that others proposed.
     for from in received {
         for review in &from.proposal.reviews {
-            let Some(draft) = index.get(&review.action).map(|at| &mut drafts[*at]) else { continue };
+            let Some(draft) = index.get(&review.action).map(|at| &mut drafts[*at]) else {
+                continue;
+            };
             match review.verdict {
                 Verdict::Safe => {
                     draft.votes.entry(from.from.id).or_insert_with(|| vote(from, &review.reason));
@@ -154,7 +156,7 @@ fn collect(received: &[Received]) -> Vec<Draft> {
 }
 
 fn vote(from: &Received, reason: &str) -> Vote {
-    Vote { who: from.from.name.clone(), reason: clean(reason, 240) }
+    Vote { who: from.from.name.clone(), reason: prose(reason, 240) }
 }
 
 impl Draft {
@@ -214,7 +216,7 @@ fn findings(received: &[Received], analysis: &Analysis) -> Vec<Finding> {
         let helpers: HashSet<NodeId> = opinions.iter().map(|(r, _)| r.from.id).collect();
         let text = match opinions.is_empty() {
             true => class.explanation().to_owned(),
-            false => clean(&opinions.remove(0).1.explanation, 600),
+            false => prose(&opinions.remove(0).1.explanation, 600),
         };
         (text, helpers.len())
     };
@@ -244,16 +246,16 @@ fn advice(received: &[Received], analysis: &Analysis) -> Vec<Advice> {
         if found.iter().any(|a| a.cwe == wanted) {
             continue;
         }
-        let fix = by_ability(received).into_iter().flat_map(|r| &r.proposal.actions).find_map(|p| {
-            match &p.action {
+        let fix = by_ability(received).into_iter().flat_map(|r| &r.proposal.actions).find_map(
+            |p| match &p.action {
                 Action::CodeFix { cwe, title, guidance } if cwe == wanted => Some(Advice {
                     cwe: cwe.clone(),
-                    title: clean(title, 120),
-                    guidance: clean(guidance, 800),
+                    title: prose(title, 120),
+                    guidance: prose(guidance, 800),
                 }),
                 _ => None,
-            }
-        });
+            },
+        );
         found.extend(fix);
     }
     found
@@ -296,7 +298,9 @@ mod tests {
 
     fn log() -> String {
         let line = |ip: &str, request: &str, status: u16| {
-            format!("{ip} - - [22/Dec/2026:11:12:03 +0000] \"{request} HTTP/1.1\" {status} 5 \"-\" \"Mozilla/5.0 (X11)\"\n")
+            format!(
+                "{ip} - - [22/Dec/2026:11:12:03 +0000] \"{request} HTTP/1.1\" {status} 5 \"-\" \"Mozilla/5.0 (X11)\"\n"
+            )
         };
         let mut log = String::new();
         for i in 0..100 {
@@ -422,7 +426,8 @@ mod tests {
         };
         let draft = |peer: &Peer| drafts(peer, vec![SQLI]);
         assert_eq!(standing(&plan(&[draft(&nodes[0]), object(&nodes[1])]), &SQLI), Standing::Risky);
-        let outvoted = plan(&[draft(&nodes[0]), draft(&nodes[1]), draft(&nodes[2]), object(&nodes[3])]);
+        let outvoted =
+            plan(&[draft(&nodes[0]), draft(&nodes[1]), draft(&nodes[2]), object(&nodes[3])]);
         assert_eq!(standing(&outvoted, &SQLI), Standing::Agreed);
         assert_eq!(outvoted.rules[0].objections.len(), 1, "it is still shown");
     }

@@ -35,7 +35,8 @@ pub fn work(job: &Job) -> MitigationProposal {
             proposal.summary = format!("Drafted {}.", count(rules, "rule", "rules"));
         }
         Role::FpVerifier => {
-            proposal.reviews = job.rules.iter().take(64).map(|rule| review(incident, rule)).collect();
+            proposal.reviews =
+                job.rules.iter().take(64).map(|rule| review(incident, rule)).collect();
             let risky = proposal.reviews.iter().filter(|r| r.verdict == Verdict::Risky).count();
             proposal.summary = match risky {
                 0 => "None of the rules would stop normal visitors.".into(),
@@ -165,7 +166,8 @@ fn actions(incident: &IncidentBundle) -> Vec<ProposedAction> {
     }
     for attack in &stats.attacks {
         if let Some((cwe, title, guidance)) = code_fix(attack.class) {
-            let fix = Action::CodeFix { cwe: cwe.into(), title: title.into(), guidance: guidance.into() };
+            let fix =
+                Action::CodeFix { cwe: cwe.into(), title: title.into(), guidance: guidance.into() };
             add(fix, "fixes the cause instead of the symptom".into());
         }
     }
@@ -216,7 +218,12 @@ fn review(incident: &IncidentBundle, rule: &Action) -> Review {
     let stats = &incident.stats;
     let normal_agent = |text: &str| {
         let text = text.to_lowercase();
-        stats.agents.iter().filter(|a| a.agent.to_lowercase().contains(&text)).map(|a| a.normal).sum()
+        stats
+            .agents
+            .iter()
+            .filter(|a| a.agent.to_lowercase().contains(&text))
+            .map(|a| a.normal)
+            .sum()
     };
     let path_hits = |test: &dyn Fn(&str) -> bool| {
         stats.paths.iter().filter(|p| test(&p.path)).map(|p| p.normal).sum::<u64>()
@@ -231,23 +238,35 @@ fn review(incident: &IncidentBundle, rule: &Action) -> Review {
         Action::BlockIp { target } => {
             let known = |ip: IpAddr| stats.clients.iter().any(|c| c.ip.to_canonical() == ip);
             let covers_more = !crate::action::is_single(target) || !known(target.addr());
-            (u64::from(covers_more), "covers addresses that did not attack", "only the attacker uses this address")
+            (
+                u64::from(covers_more),
+                "covers addresses that did not attack",
+                "only the attacker uses this address",
+            )
         }
         Action::BlockSignature { class } => {
             let matches = |uri: &str| class.uri_regex().is_some_and(|re| re.is_match(uri));
             (in_baseline(&matches), "normal requests match it too", "no normal request matches it")
         }
-        Action::BlockUserAgent { contains } => {
-            (normal_agent(contains), "normal visitors use this agent", "normal visitors do not use it")
-        }
+        Action::BlockUserAgent { contains } => (
+            normal_agent(contains),
+            "normal visitors use this agent",
+            "normal visitors do not use it",
+        ),
         Action::BlockPath { path, prefix } => {
             let test = |p: &str| if *prefix { p.starts_with(path.as_str()) } else { p == path };
             let target = |uri: &str| test(crate::logs::parse::path_of(uri));
-            (path_hits(&test) + in_baseline(&target), "normal visitors need it", "normal visitors do not request it")
+            (
+                path_hits(&test) + in_baseline(&target),
+                "normal visitors need it",
+                "normal visitors do not request it",
+            )
         }
-        Action::RateLimit { per_minute, .. } => {
-            (u64::from(*per_minute < 5), "a person could reach this limit", "a person does not reach this limit")
-        }
+        Action::RateLimit { per_minute, .. } => (
+            u64::from(*per_minute < 5),
+            "a person could reach this limit",
+            "a person does not reach this limit",
+        ),
         Action::CodeFix { .. } => (0, "", "advice only"),
     };
     let (verdict, reason) = if hits > 0 { (Verdict::Risky, risky) } else { (Verdict::Safe, safe) };
@@ -317,8 +336,16 @@ mod tests {
     fn a_tool_that_visitors_use_is_left_alone() {
         let mut incident = sample();
         incident.stats.agents = vec![
-            crate::bundle::AgentStat { agent: "python-requests/2.31".into(), hostile: 90, normal: 0 },
-            crate::bundle::AgentStat { agent: "python-requests/2.28".into(), hostile: 1, normal: 40 },
+            crate::bundle::AgentStat {
+                agent: "python-requests/2.31".into(),
+                hostile: 90,
+                normal: 0,
+            },
+            crate::bundle::AgentStat {
+                agent: "python-requests/2.28".into(),
+                hostile: 1,
+                normal: 40,
+            },
         ];
         assert!(attack_tools(&incident).is_empty());
     }
