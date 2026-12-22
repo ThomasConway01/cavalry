@@ -45,8 +45,7 @@ const PAGES: [(&str, &str, &str); 6] = [
 ];
 
 pub struct Page {
-    /// A status code with its reason, such as `200 OK`.
-    pub status: &'static str,
+    pub status: (u16, &'static str),
     pub kind: &'static str,
     pub headers: &'static [(&'static str, &'static str)],
     pub body: Cow<'static, str>,
@@ -54,17 +53,17 @@ pub struct Page {
 
 impl Page {
     fn new(kind: &'static str, body: impl Into<Cow<'static, str>>) -> Self {
-        Page { status: "200 OK", kind, headers: &HEADERS, body: body.into() }
+        Page { status: (200, "OK"), kind, headers: &HEADERS, body: body.into() }
     }
 
-    pub fn error(status: &'static str) -> Self {
-        Page { status, ..Page::new(TEXT, status) }
+    pub fn error(status: (u16, &'static str)) -> Self {
+        Page { status, ..Page::new(TEXT, status.1) }
     }
 
     /// Answers a browser. `count` is only there on a relay that shows it.
     pub fn find(method: &str, path: &str, count: impl FnOnce() -> Option<Value>) -> Self {
         if !matches!(method, "GET" | "HEAD") {
-            return Page::error("405 Method Not Allowed");
+            return Page::error((405, "Method Not Allowed"));
         }
         if let Some((_, kind, body)) = PAGES.iter().find(|(known, ..)| *known == path) {
             return Page::new(kind, *body);
@@ -79,7 +78,7 @@ impl Page {
             (_, Some(count)) => {
                 Page { headers: &COUNT_HEADERS, ..Page::new(JSON, count.to_string()) }
             }
-            _ => Page::error("404 Not Found"),
+            _ => Page::error((404, "Not Found")),
         }
     }
 }
@@ -95,12 +94,12 @@ mod tests {
     #[test]
     fn browsers_get_a_page() {
         let page = get("/");
-        assert!(page.status == "200 OK" && page.body.contains("<title>Cavalry"));
+        assert!(page.status.0 == 200 && page.body.contains("<title>Cavalry"));
         assert!(get("/health").body.contains(r#""status":"ok""#));
         assert!(get("/install.sh").body.starts_with("#!/bin/sh"));
         assert!(get("/llms.txt").body.starts_with("# Cavalry"));
-        assert_eq!(get("/../../etc/passwd").status, "404 Not Found");
-        assert_eq!(Page::find("POST", "/", || None).status, "405 Method Not Allowed");
+        assert_eq!(get("/../../etc/passwd").status.0, 404);
+        assert_eq!(Page::find("POST", "/", || None).status.0, 405);
     }
 
     #[test]
@@ -109,6 +108,6 @@ mod tests {
         assert_eq!(get("/stats").body, r#"{"total":7}"#);
         assert!(is_shared(get("/stats")));
         assert!(!is_shared(get("/")) && !is_shared(get("/health")));
-        assert_eq!(Page::find("GET", "/stats", || None).status, "404 Not Found");
+        assert_eq!(Page::find("GET", "/stats", || None).status.0, 404);
     }
 }
