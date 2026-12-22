@@ -18,6 +18,7 @@ use crate::clock;
 use crate::defence::respond;
 use crate::engine::Phase;
 use crate::fail::{Exit, fail};
+use crate::link::Address;
 use crate::logs::analyze::{Context, analyze};
 use crate::logs::discover;
 use crate::logs::tail::read_end;
@@ -34,6 +35,7 @@ const MAX_LOG: u64 = 64 << 20;
 #[derive(clap::Args)]
 #[command(after_help = "Examples:
   cavalry sos --log /var/log/nginx/access.log
+  cavalry sos --public                    ask the public swarm, if you have none
   docker logs --since 10m web | cavalry sos --log -
   cavalry sos --preview                   see exactly what would be shared
 
@@ -68,19 +70,26 @@ pub async fn run(app: &App, args: Args) -> Result<u8> {
     let logs = find_logs(app, &args.log)?;
     let text = read_logs(&logs)?;
     let analysis = analyze(&text);
+    let member = app.member(&args.swarm)?;
+    // Without a swarm, only the public one could get to see this incident.
+    let name = args.swarm.name.as_deref();
+    let node = match &member {
+        Some(member) => member.name.clone(),
+        None => app.member_at(Address::public(), None, name)?.name,
+    };
     let context = Context {
-        node: app.node_name(args.swarm.name.as_deref())?,
+        node,
         trigger: Trigger::Manual,
         stack: discover::stack(&logs, analysis.behind_cloudflare()),
         note: args.note.clone(),
     };
-    let incident = analysis.bundle(context, EVIDENCE_LINES)?;
+    let mut incident = analysis.bundle(context, EVIDENCE_LINES)?;
     if args.preview {
         println!("{}", serde_json::to_string_pretty(&incident)?);
         return Ok(0);
     }
 
-    ui.title("Cavalry sos", "ask your swarm for help");
+    ui.title("Cavalry sos", "ask the swarm for help");
     let names: Vec<String> = logs.iter().map(|path| path.display().to_string()).collect();
     ui.row(
         "Log",
@@ -99,13 +108,20 @@ pub async fn run(app: &App, args: Args) -> Result<u8> {
         }
     }
 
-    let member = app.member(&args.swarm)?;
-    if let Some(member) = &member {
+    let may_ask = member.is_some() || ui.is_interactive();
+    if may_ask {
         plan::show_redactions(ui, &incident);
+    }
+    if let Some(member) = &member {
         ui.row("Relay", &member.address);
         app.check_privacy(member);
     }
     ui.blank();
+    let question = "Ask the public swarm? Strangers can read the redacted log";
+    let member = app.ask_before_sharing(member, &args.swarm, question)?;
+    if member.is_none() {
+        incident.node = app.node_name(name);
+    }
     let mut view = RescueView::new(ui);
     let limits = Limits { total: Duration::from_secs(args.wait.max(1)), ..Limits::default() };
     let rails = app.guardrails();
@@ -116,8 +132,10 @@ pub async fn run(app: &App, args: Args) -> Result<u8> {
     let saved = report.save(&app.home)?;
     let alone = report.helpers.is_empty();
     match &member {
-        Some(member) if !alone && app.saved_swarm()?.relay.is_none() => app.remember(member)?,
         _ if alone => explain_alone(ui, member.is_some(), response.problem.as_ref()),
+        Some(member) if !member.is_among_strangers() && app.saved_swarm()?.relay.is_none() => {
+            app.remember(member)?;
+        }
         _ => {}
     }
 
@@ -134,7 +152,7 @@ pub fn explain_alone(ui: &Ui, has_swarm: bool, problem: Option<&anyhow::Error>) 
     match problem {
         Some(problem) => ui.mark(Mark::Caution, &format!("{problem:#}")),
         None if has_swarm => ui.mark(Mark::Caution, "Nobody in the swarm answered"),
-        None => ui.mark(Mark::Open, "This machine is not in a swarm yet, see `cavalry join`"),
+        None => ui.mark(Mark::Open, "Nobody was asked. Add `--public` to ask the public swarm"),
     }
     ui.text("  The plan below comes from the built-in rules on this machine alone.");
 }

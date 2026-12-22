@@ -277,7 +277,7 @@ impl Default for Limits {
 
 /// Sends the incident and collects proposals until every role is answered, the
 /// time is up, or the relay goes away. `on_change` redraws the screen, and can
-/// return false to stop waiting.
+/// return false to stop waiting. The incident stays open until the link closes.
 pub async fn call_for_help(
     link: &mut Link,
     keys: &Keyring,
@@ -319,7 +319,6 @@ pub async fn call_for_help(
         }
     }
     on_change(&rescue, started.elapsed());
-    let _ = link.send(ToRelay::Close { incident_id: id }).await;
     Ok(Outcome {
         helpers: rescue.proposals.iter().map(|r| r.from.id).collect(),
         proposals: rescue.proposals,

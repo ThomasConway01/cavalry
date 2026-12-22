@@ -87,6 +87,7 @@ pub async fn run(app: &App, args: Args) -> Result<()> {
         admission: Admission::Swarm(secret.swarm()),
         keys: Keyring::generate(None)?,
         tls: None,
+        stats: None,
     };
     let relay = Relay::bind(settings, unbounded_channel().0).await?;
     let address: Address = relay.address()?.to_string().parse()?;
@@ -186,7 +187,14 @@ async fn has_fast_model(app: &App, args: &EngineArgs) -> bool {
 
 fn member(address: &Address, name: &str, secret: &Secret) -> Result<Member> {
     let keys = Arc::new(Keyring::generate(Some(secret.clone()))?);
-    Ok(Member { address: address.clone(), keys, name: name.into(), known: None })
+    Ok(Member {
+        address: address.clone(),
+        keys,
+        name: name.into(),
+        known: None,
+        may_share: false,
+        may_count: false,
+    })
 }
 
 /// Waits until a helper is ready for work.

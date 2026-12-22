@@ -124,7 +124,10 @@ pub async fn run(app: &App, args: Args) -> Result<()> {
 
     ui.blank();
     let keys = Keyring::load_or_create(&app.home.identity(), None)?;
-    let name = app.node_name(args.swarm.name.as_deref())?;
+    let name = match &member {
+        Some(member) => member.name.clone(),
+        None => app.node_name(args.swarm.name.as_deref()),
+    };
     ui.row("Name", &name);
     ui.row("Key", keys.id());
     let helpers = match (&member, &link) {
@@ -140,7 +143,7 @@ pub async fn run(app: &App, args: Args) -> Result<()> {
             None
         }
         _ => {
-            ui.row("Swarm", "none yet, see `cavalry relay` and `cavalry join`");
+            ui.row("Swarm", "none yet. `cavalry join` joins the public one");
             None
         }
     };

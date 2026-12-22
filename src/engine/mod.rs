@@ -11,13 +11,12 @@ use std::net::IpAddr;
 use std::sync::Arc;
 use std::time::Instant;
 
-use serde::{Deserialize, Serialize};
-
 use crate::action::{Action, check_agent, check_path};
 use crate::attack::scanner_in;
 use crate::bundle::IncidentBundle;
 use crate::logs::parse::path_of;
 use crate::proposal::{EngineInfo, MitigationProposal, Role};
+pub use crate::protocol::Phase;
 
 /// One piece of work, as a helper sees it after decrypting it.
 #[derive(Clone, Debug)]
@@ -27,16 +26,6 @@ pub struct Job {
     pub incident: Arc<IncidentBundle>,
     /// The candidate rules, for the false positive check.
     pub rules: Arc<Vec<Action>>,
-}
-
-/// What a helper is doing right now, for the attacked node's screen.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum Phase {
-    /// The model is loading or reading the evidence.
-    Reading,
-    /// The model has produced this many tokens so far.
-    Writing(u32),
 }
 
 #[derive(Clone, Debug)]

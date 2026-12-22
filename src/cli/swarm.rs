@@ -9,7 +9,7 @@ use serde_json::json;
 use super::App;
 use crate::config::Swarm;
 use crate::crypto::{Keyring, Secret};
-use crate::fail::{Exit, fail};
+use crate::fail::fail;
 use crate::link::{Address, KnownRelays, Member};
 use crate::protocol::check_name;
 use crate::ui::Mark;
@@ -25,13 +25,15 @@ pub struct SwarmArgs {
     /// The name other people see [default: the name of this machine]
     #[arg(long, value_name = "NAME")]
     pub name: Option<String>,
+    /// Ask the public swarm. Strangers can read the redacted log
+    #[arg(long)]
+    pub public: bool,
 }
 
 impl App {
-    pub fn node_name(&self, given: Option<&str>) -> Result<String> {
-        let name = given.map_or_else(|| self.config.node_name(), str::to_owned);
-        check_name(&name).map_err(anyhow::Error::msg)?;
-        Ok(name)
+    /// The name that was given or configured, or else the one of this machine.
+    pub fn node_name(&self, given: Option<&str>) -> String {
+        given.map_or_else(|| self.config.node_name(), str::to_owned)
     }
 
     pub fn saved_swarm(&self) -> Result<Swarm> {
@@ -41,12 +43,18 @@ impl App {
     /// This node in its swarm, or `None` when it has never joined one.
     pub fn member(&self, args: &SwarmArgs) -> Result<Option<Member>> {
         let saved = self.saved_swarm()?;
-        let relay = match &args.relay {
-            Some(address) => Some(address.clone()),
-            None => saved.relay.map(|text| text.parse()).transpose()?,
+        let address = match (&args.relay, &saved.relay) {
+            (Some(address), _) => address.clone(),
+            // The public swarm meets somewhere else than a private one.
+            (None, Some(text)) if saved.secret.is_none() || !args.public => text.parse()?,
+            (None, _) if args.public => Address::public(),
+            (None, _) => return Ok(None),
         };
-        let secret = args.secret.clone().or(saved.secret);
-        relay.map(|address| self.member_at(address, secret, args.name.as_deref())).transpose()
+        let is_saved = saved.relay == Some(address.to_string());
+        let secret = args.secret.clone().or(saved.secret).filter(|_| !args.public);
+        let mut member = self.member_at(address, secret, args.name.as_deref())?;
+        member.may_share = args.public || (is_saved && saved.shares_logs);
+        Ok(Some(member))
     }
 
     pub fn member_at(
@@ -55,56 +63,82 @@ impl App {
         secret: Option<Secret>,
         name: Option<&str>,
     ) -> Result<Member> {
-        Ok(Member {
+        let keys = Keyring::load_or_create(&self.home.identity(), secret)?;
+        let mut member = Member {
             address,
-            keys: Arc::new(Keyring::load_or_create(&self.home.identity(), secret)?),
-            name: self.node_name(name)?,
+            name: self.node_name(name),
             known: Some(KnownRelays(self.home.known_relays())),
-        })
-    }
-
-    /// The swarm to join. Asks for a missing secret when a person is there.
-    pub fn member_to_be(&self, args: &SwarmArgs) -> Result<Member> {
-        if let Some(member) = self.member(args)?
-            && member.keys.secret().is_some()
-        {
-            return Ok(member);
+            keys: Arc::new(keys),
+            may_share: false,
+            may_count: self.config.count_defended,
+        };
+        // The name of a machine can say whose it is, which is nobody's business.
+        if member.is_among_strangers() && name.is_none() && self.config.name.is_none() {
+            member.name = format!("node-{}", &member.keys.id().short()[..4]);
         }
-        let saved = self.saved_swarm()?;
-        let address = match (&args.relay, &saved.relay) {
-            (Some(address), _) => address.clone(),
-            (None, Some(text)) => text.parse()?,
-            (None, None) => {
-                return Err(fail("Join which swarm? Give the address of its relay")
-                    .fix(
-                        "On one machine, run `cavalry relay`. It prints the command for the others",
-                    )
-                    .fix("Or meet on a public relay, `cavalry join cavalry.run`")
-                    .exit(Exit::Usage)
-                    .into());
-            }
-        };
-        // A relay on the internet serves many swarms, so a new one can start
-        // there. Any other relay has its own secret, or a list of keys.
-        let question = match address.tls {
-            true => "Paste the swarm secret, or press Enter to start a new swarm:",
-            false => "Paste the swarm secret:",
-        };
-        let secret = match self.ui.ask(question) {
-            answer if !answer.is_empty() => Some(answer.parse()?),
-            _ if address.tls && self.ui.is_interactive() => Some(Secret::generate()?),
-            _ => None,
-        };
-        self.member_at(address, secret, args.name.as_deref())
+        check_name(&member.name).map_err(anyhow::Error::msg)?;
+        Ok(member)
     }
 
-    /// Remembers a swarm once it is known to work.
+    /// The swarm to join: a private one with a secret, or else the public one.
+    pub fn member_to_be(&self, args: &SwarmArgs, is_new: bool) -> Result<Member> {
+        let member = match self.member(args)? {
+            Some(member) => member,
+            None => self.member_at(Address::public(), None, args.name.as_deref())?,
+        };
+        let has_secret = member.keys.secret().is_some();
+        let secret = match (is_new, &args.relay) {
+            (true, _) => Some(Secret::generate()?),
+            // Someone's own relay has a secret, unless it has a list of keys.
+            (false, Some(relay)) if !has_secret && !args.public && !relay.is_public() => {
+                match self.ui.ask("Paste the swarm secret:") {
+                    answer if answer.is_empty() => return Ok(member),
+                    answer => Some(answer.parse()?),
+                }
+            }
+            _ => return Ok(member),
+        };
+        self.member_at(member.address, secret, args.name.as_deref())
+    }
+
+    /// Nothing goes to strangers without a clear yes. Returns the swarm to call,
+    /// or `None` when this machine has to work alone.
+    pub fn ask_before_sharing(
+        &self,
+        member: Option<Member>,
+        args: &SwarmArgs,
+        question: &str,
+    ) -> Result<Option<Member>> {
+        let ui = &self.ui;
+        let mut member = match member {
+            Some(member) if member.may_share || !member.is_among_strangers() => {
+                return Ok(Some(member));
+            }
+            Some(member) => member,
+            None if ui.is_interactive() => {
+                self.member_at(Address::public(), None, args.name.as_deref())?
+            }
+            None => return Ok(None),
+        };
+        member.may_share = ui.confirm(question);
+        if !ui.is_interactive() {
+            let text = "Strangers can read what goes to the public swarm, so nothing is sent \
+                        without `--public`";
+            ui.mark(Mark::Open, text);
+        }
+        Ok(Some(member).filter(|member| member.may_share))
+    }
+
+    /// Remembers a swarm once it is known to work. One without a secret never
+    /// takes the place of a private one, because that secret would be lost.
     pub fn remember(&self, member: &Member) -> Result<()> {
+        let saved = self.saved_swarm().unwrap_or_default();
         let swarm = Swarm {
             relay: Some(member.address.to_string()),
             secret: member.keys.secret().cloned(),
+            shares_logs: member.may_share && member.is_among_strangers(),
         };
-        if self.saved_swarm().ok().as_ref() == Some(&swarm) {
+        if saved == swarm || (saved.secret.is_some() && swarm.secret.is_none()) {
             return Ok(());
         }
         swarm.save(&self.home.swarm())
@@ -112,24 +146,30 @@ impl App {
 
     /// Warns when a stranger could read or change what is sent.
     pub fn check_privacy(&self, member: &Member) {
-        if member.keys.secret().is_none() {
-            let text = "There is no swarm secret, so the relay can read what this machine sends";
-            self.ui.mark(Mark::Caution, text);
+        let text = if member.is_among_strangers() {
+            "This is the public swarm. Anyone can join it and read the redacted logs sent to it"
+        } else if member.keys.secret().is_none() {
+            "There is no swarm secret, so the relay can read what this machine sends"
         } else if member.address.is_exposed() {
-            let text = "This connection has no TLS. Incidents stay encrypted with the swarm \
-                        secret, but others can see the names of your machines";
-            self.ui.mark(Mark::Caution, text);
-        }
+            "This connection has no TLS. Incidents stay encrypted with the swarm secret, but \
+             others can see the names of your machines"
+        } else {
+            return;
+        };
+        self.ui.mark(Mark::Caution, text);
     }
 }
 
 /// The command that brings another machine into the swarm.
 pub fn join_command(address: &Address, secret: Option<&Secret>) -> String {
-    let command = format!("cavalry join {}", address.short());
-    match secret {
-        Some(secret) => format!("{command} --secret {}", secret.reveal()),
-        None => command,
+    let mut command = "cavalry join".to_owned();
+    if *address != Address::public() {
+        command += &format!(" {}", address.short());
     }
+    if let Some(secret) = secret {
+        command += &format!(" --secret {}", secret.reveal());
+    }
+    command
 }
 
 pub fn invite(app: &App) -> Result<()> {
@@ -137,8 +177,8 @@ pub fn invite(app: &App) -> Result<()> {
     let swarm = app.saved_swarm()?;
     let (Some(relay), secret) = (swarm.relay, swarm.secret) else {
         return Err(fail("This machine is not in a swarm yet")
-            .fix("Start one with `cavalry relay`")
-            .fix("Or join one with `cavalry join <address>`")
+            .fix("Start your own with `cavalry join --private`, or with `cavalry relay` at home")
+            .fix("Or join the public one with `cavalry join`")
             .into());
     };
     let address: Address = relay.parse()?;
@@ -149,10 +189,20 @@ pub fn invite(app: &App) -> Result<()> {
         _ => address,
     };
     let command = join_command(&address, secret.as_ref());
-    ui.title("Cavalry invite", "for the other machines you trust");
+    let (about, note) = match &secret {
+        Some(_) => (
+            "for the other machines you trust",
+            "Whoever has the secret can read incidents of this swarm and vote on rules.",
+        ),
+        None => (
+            "for anyone who wants to help",
+            "There is no secret. `cavalry join --private` starts a swarm for your own machines.",
+        ),
+    };
+    ui.title("Cavalry invite", about);
     ui.line(&crate::ui::command(&command));
     ui.blank();
-    ui.text("Whoever has the secret can read incidents of this swarm and vote on rules.");
+    ui.text(note);
     ui.blank();
     ui.json(&json!({ "command": command, "relay": address.to_string(), "secret": secret }));
     Ok(())

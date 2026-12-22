@@ -8,20 +8,27 @@
 //!
 //! After that an attacked node sends [`ToRelay::Sos`], and the relay hands out
 //! tasks. Incidents, rules and proposals are [`Signed`] envelopes that only
-//! members of the swarm can read.
+//! members of the swarm can read. A node that has nothing to say sends a
+//! [`ToRelay::Ping`] now and then, so both sides notice a lost connection.
+
+use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 
 use crate::action::check_prose;
+use crate::attack::Family;
 use crate::bundle::IncidentId;
 use crate::crypto::{Membership, NodeId, Signed};
-use crate::engine::Phase;
 use crate::proposal::{EngineInfo, Role, check_model_name};
 
 pub const VERSION: u32 = 1;
 pub const DEFAULT_PORT: u16 = 7474;
 /// The largest message either side accepts.
 pub const MAX_MESSAGE: usize = 1 << 20;
+/// How often a node says that it is still there.
+pub const PING_EVERY: Duration = Duration::from_secs(20);
+/// How long a connection may be silent before the other side gives up on it.
+pub const SILENCE_LIMIT: Duration = Duration::from_secs(65);
 
 /// What a node says about itself. Signed, and bound to one connection by the
 /// nonce and the key of the relay.
@@ -54,6 +61,8 @@ pub struct Welcome {
     pub version: String,
     /// Other helpers in the swarm right now.
     pub helpers: usize,
+    /// True when anyone can join this swarm and read what is sent to it.
+    pub public: bool,
 }
 
 /// A helper as the attacked node sees it.
@@ -64,6 +73,16 @@ pub struct Peer {
     pub name: String,
     pub engine: EngineInfo,
     pub tier_gb: u64,
+}
+
+/// What a helper is doing right now, for the attacked node's screen.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Phase {
+    /// The model is loading or reading the evidence.
+    Reading,
+    /// The model has produced this many tokens so far.
+    Writing(u32),
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -92,6 +111,7 @@ pub enum ToNode {
     Denied {
         reason: String,
     },
+    Pong,
 
     // To a helper.
     Assign {
@@ -138,6 +158,7 @@ pub enum ToRelay {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         membership: Option<Membership>,
     },
+    Ping,
 
     // From an attacked node.
     Sos {
@@ -151,6 +172,10 @@ pub enum ToRelay {
     /// The incident is over, or the node has what it needs.
     Close {
         incident_id: IncidentId,
+        /// Set when the swarm agreed on a rule that stops the attack, for the
+        /// count of a public relay.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        defended: Option<Family>,
     },
 
     // From a helper.
@@ -198,6 +223,9 @@ mod tests {
         let text = serde_json::to_string(&cancel).unwrap();
         assert_eq!(text, r#"{"type":"cancel","task_id":"t-1"}"#);
         assert_eq!(serde_json::from_str::<ToNode>(&text).unwrap(), cancel);
+        // A relay may answer these two without understanding anything else.
+        assert_eq!(serde_json::to_string(&ToRelay::Ping).unwrap(), r#"{"type":"ping"}"#);
+        assert_eq!(serde_json::to_string(&ToNode::Pong).unwrap(), r#"{"type":"pong"}"#);
         for bad in [
             r#"{"type":"exec","command":"id"}"#,
             r#"{"type":"cancel","task_id":"t-1","command":"id"}"#,

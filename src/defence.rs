@@ -8,14 +8,16 @@ use std::time::Duration;
 use anyhow::Result;
 use tokio::time::{Instant, sleep};
 
-use crate::bundle::IncidentBundle;
+use crate::attack::Family;
+use crate::bundle::{IncidentBundle, Trigger};
 use crate::consensus;
 use crate::crypto::Keyring;
 use crate::engine::{Engine, Job};
-use crate::link::{Member, OpenError};
+use crate::fail::fail;
+use crate::link::{Link, Member, OpenError};
 use crate::logs::analyze::Analysis;
 use crate::proposal::{EngineInfo, Role};
-use crate::protocol::Peer;
+use crate::protocol::{Peer, ToRelay};
 use crate::report::Report;
 use crate::rescue::{Limits, Outcome, Received, Rescue, call_for_help};
 use crate::safety::Guardrails;
@@ -40,12 +42,13 @@ pub async fn respond(
     on_change: impl FnMut(&Rescue, Duration) -> bool,
 ) -> Result<Response> {
     let asked = match member {
-        Some(member) => ask(member, &incident, limits, on_change).await,
-        None => Ok(Outcome::default()),
+        Some(member) => Some(ask(member, &incident, limits, on_change).await),
+        None => None,
     };
-    let (outcome, problem) = match asked {
-        Ok(outcome) => (outcome, None),
-        Err(error) => (Outcome::default(), Some(error)),
+    let (link, outcome, problem) = match asked {
+        Some(Ok((link, outcome))) => (Some(link), outcome, None),
+        Some(Err(error)) => (None, Outcome::default(), Some(error)),
+        None => (None, Outcome::default(), None),
     };
     let report = if outcome.proposals.is_empty() {
         let own = work_alone(&incident).await?;
@@ -55,7 +58,23 @@ pub async fn respond(
         let plan = consensus::build(&outcome.proposals, analysis, rails);
         Report::new(incident, &outcome.proposals, outcome.rejected, plan)
     };
+    if let (Some(link), Some(member)) = (link, member) {
+        let defended = defended(&report, member);
+        link.finish(ToRelay::Close { incident_id: report.id().clone(), defended }).await;
+    }
     Ok(Response { report, problem })
+}
+
+/// What the relay may count. An attack is defended when the swarm agrees on
+/// rules that would have stopped most of it. A private swarm does not say what
+/// kind of attack it was.
+fn defended(report: &Report, member: &Member) -> Option<Family> {
+    let stopped = report.plan.agreed;
+    let is_real = report.incident.trigger != Trigger::Simulation;
+    let is_stopped = stopped.attack_hits > 0 && stopped.attack_hits * 2 >= stopped.attack_total;
+    let worst = report.plan.findings.first().filter(|_| member.keys.secret().is_none());
+    (member.may_count && is_real && is_stopped)
+        .then(|| worst.map_or(Family::Other, |finding| finding.class.family()))
 }
 
 async fn ask(
@@ -63,7 +82,7 @@ async fn ask(
     incident: &IncidentBundle,
     limits: Limits,
     on_change: impl FnMut(&Rescue, Duration) -> bool,
-) -> Result<Outcome> {
+) -> Result<(Link, Outcome)> {
     let started = Instant::now();
     let mut link = loop {
         match member.connect(None).await {
@@ -74,7 +93,12 @@ async fn ask(
             Err(error) => return Err(error.into()),
         }
     };
-    call_for_help(&mut link, &member.keys, incident, limits, on_change).await
+    if link.welcome.public && !member.may_share {
+        let what = "Nothing was sent, because strangers can read what goes to a public swarm";
+        return Err(fail(what).fix("Agree to it with `--public`").into());
+    }
+    let outcome = call_for_help(&mut link, &member.keys, incident, limits, on_change).await?;
+    Ok((link, outcome))
 }
 
 /// One voice, so nothing in the plan can count as agreed.

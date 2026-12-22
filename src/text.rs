@@ -19,16 +19,22 @@ pub fn is_hidden(c: char) -> bool {
 
 /// Returns one printable line of at most `max` characters.
 pub fn clean(text: &str, max: usize) -> String {
-    let stripped = console::strip_ansi_codes(text);
-    let mut out = String::with_capacity(stripped.len().min(max * 4));
+    let mut out = String::with_capacity(text.len().min(max.saturating_mul(4)));
     let mut count = 0;
     let mut gap = false;
-    for c in stripped.chars() {
+    let mut resume = 0;
+    for (at, c) in text.char_indices() {
+        if at < resume {
+            continue;
+        }
         if c.is_whitespace() {
             gap = !out.is_empty();
             continue;
         }
         if is_hidden(c) {
+            if c == '\x1b' {
+                resume = at + 1 + colour_code(&text.as_bytes()[at + 1..]);
+            }
             continue;
         }
         if gap {
@@ -44,6 +50,21 @@ pub fn clean(text: &str, max: usize) -> String {
         count += 1;
     }
     out
+}
+
+/// The length of what follows an escape character to set a colour or move the
+/// cursor, such as `[31m`. Anything else stays visible, so nobody can hide text
+/// from the reader in a made up sequence.
+fn colour_code(after: &[u8]) -> usize {
+    if after.first() != Some(&b'[') {
+        return 0;
+    }
+    let digits =
+        after[1..].iter().take_while(|b| b.is_ascii_digit() || matches!(b, b';' | b'?')).count();
+    match after.get(1 + digits) {
+        Some(end) if end.is_ascii_alphabetic() => digits + 2,
+        _ => 0,
+    }
 }
 
 fn shorten(out: &mut String) {
@@ -99,7 +120,8 @@ mod tests {
 
     #[test]
     fn strips_terminal_escapes_and_hidden_characters() {
-        assert_eq!(clean("\x1b[2J\x1b[31mred\x1b[0m\x07", 80), "red");
+        assert_eq!(clean("\x1b[2J\x1b[1;31mred\x1b[0m\x07", 80), "red");
+        assert_eq!(clean("\x1b]0;payload\x07 \x1b[' OR 1=1", 80), "]0;payload [' OR 1=1");
         assert_eq!(clean("safe\u{202e}txt.exe\u{200b}", 80), "safetxt.exe");
         assert_eq!(clean("a\r\nb\tc", 80), "a b c");
         assert_eq!(clean("tag\u{E0041}s", 80), "tags");

@@ -17,6 +17,7 @@ use rustls_platform_verifier::BuilderVerifierExt;
 use tokio::io::{AsyncRead, AsyncWrite};
 use tokio::net::TcpStream;
 use tokio::sync::mpsc;
+use tokio::task::JoinHandle;
 use tokio::time::{interval, timeout};
 use tokio_rustls::TlsConnector;
 use tokio_tungstenite::tungstenite::Message;
@@ -25,14 +26,17 @@ use tokio_tungstenite::{WebSocketStream, client_async_with_config};
 use crate::crypto::{Keyring, NodeId, Purpose, random_hex};
 use crate::fail::{Exit, fail};
 use crate::home::write_private;
-use crate::protocol::{self, Capability, DEFAULT_PORT, Hello, ToNode, ToRelay, Welcome};
+use crate::protocol::{
+    self, Capability, DEFAULT_PORT, Hello, PING_EVERY, SILENCE_LIMIT, ToNode, ToRelay, Welcome,
+};
 use crate::relay::config;
 use crate::safety::is_private;
 use crate::text::{clean, prose};
 
 const CONNECT_LIMIT: Duration = Duration::from_secs(10);
-const PING_EVERY: Duration = Duration::from_secs(20);
-const SILENCE_LIMIT: Duration = Duration::from_secs(65);
+
+/// Where everyone can meet who has no relay of their own.
+const PUBLIC_RELAY: &str = "relay.cavalry.run";
 
 /// Where a relay is. People type `cavalry.run`, `192.168.1.10` or a full URL.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -58,7 +62,10 @@ impl FromStr for Address {
             Some((authority, path)) => (authority, format!("/{path}")),
             None => (rest, "/".into()),
         };
-        let (host, port) = split_port(authority)?;
+        let (mut host, port) = split_port(authority)?;
+        if host == "cavalry.run" {
+            host = PUBLIC_RELAY.into(); // the website is somewhere else
+        }
         let valid = |c: char| c.is_ascii_alphanumeric() || ".-_:".contains(c);
         if host.is_empty()
             || !host.chars().all(valid)
@@ -120,6 +127,15 @@ impl fmt::Display for Address {
 impl Address {
     pub fn new(tls: bool, host: String, port: u16) -> Self {
         Address { tls, host, port, path: "/".into() }
+    }
+
+    pub fn public() -> Self {
+        Address::new(true, PUBLIC_RELAY.into(), 443)
+    }
+
+    /// True for a name on the internet, where strangers can meet.
+    pub fn is_public(&self) -> bool {
+        is_public_name(&self.host)
     }
 
     /// The least a person has to type for it.
@@ -190,9 +206,18 @@ pub struct Member {
     pub keys: Arc<Keyring>,
     pub name: String,
     pub known: Option<KnownRelays>,
+    /// A person agreed that strangers in a public swarm may read redacted logs.
+    pub may_share: bool,
+    /// Whether the relay may learn that the swarm stopped an attack.
+    pub may_count: bool,
 }
 
 impl Member {
+    /// True in the public swarm of a relay on the internet.
+    pub fn is_among_strangers(&self) -> bool {
+        self.keys.secret().is_none() && self.address.is_public()
+    }
+
     /// Connects to call for help, or to help when `helper` says with what.
     pub async fn connect(&self, helper: Option<Capability>) -> Result<Link, OpenError> {
         let card = Card { name: self.name.clone(), helper };
@@ -221,6 +246,7 @@ pub struct Link {
     pub welcome: Welcome,
     sender: mpsc::Sender<ToRelay>,
     receiver: mpsc::Receiver<ToNode>,
+    pump: JoinHandle<()>,
 }
 
 impl Link {
@@ -233,13 +259,13 @@ impl Link {
     ) -> Result<Link, OpenError> {
         let unreachable = |error: anyhow::Error| {
             let detail = clean(&error.root_cause().to_string(), 160);
-            OpenError::Unreachable(
-                fail(format!("Could not reach the relay at {address}, {detail}"))
-                    .fix("Check the address, and that the relay is running")
-                    .fix("Start one with `cavalry relay`")
-                    .exit(Exit::Relay)
-                    .into(),
-            )
+            let failure = fail(format!("Could not reach the relay at {address}, {detail}"));
+            let failure = match *address == Address::public() {
+                true => failure.fix("Check that this machine can reach the internet"),
+                false => failure.fix("Check the address, and that the relay is running"),
+            };
+            let failure = failure.fix("Or start your own with `cavalry relay`");
+            OpenError::Unreachable(failure.exit(Exit::Relay).into())
         };
         let connect = async {
             let stream = TcpStream::connect((address.host.as_str(), address.port)).await?;
@@ -312,13 +338,20 @@ impl Link {
 
         let (sender, outgoing) = mpsc::channel(64);
         let (incoming, receiver) = mpsc::channel(64);
-        tokio::spawn(pump(socket, outgoing, incoming));
-        Ok(Link { welcome, sender, receiver })
+        let pump = tokio::spawn(pump(socket, outgoing, incoming));
+        Ok(Link { welcome, sender, receiver, pump })
     }
 
     /// Fails only when the connection is gone, which [`Link::next`] reports too.
     pub async fn send(&self, message: ToRelay) -> Result<()> {
         self.sender.send(message).await.map_err(|_| anyhow!("the connection to the relay is gone"))
+    }
+
+    /// Sends a last message and waits until it is on its way.
+    pub async fn finish(self, message: ToRelay) {
+        let _ = self.sender.send(message).await;
+        drop((self.sender, self.receiver));
+        let _ = timeout(Duration::from_secs(2), self.pump).await;
     }
 
     pub fn sender(&self) -> mpsc::Sender<ToRelay> {
@@ -362,7 +395,7 @@ async fn pump(
             }
             _ = ping.tick() => {
                 let silent = last_heard.elapsed() > SILENCE_LIMIT;
-                if silent || socket.send(Message::Ping(Vec::new().into())).await.is_err() {
+                if silent || write(&mut socket, &ToRelay::Ping).await.is_err() {
                     return;
                 }
             }
@@ -373,6 +406,7 @@ async fn pump(
                         // Skipping what it does not understand keeps an older
                         // node working with a newer relay.
                         if let Ok(message) = serde_json::from_str(&text)
+                            && message != ToNode::Pong
                             && incoming.send(message).await.is_err()
                         {
                             break;
@@ -427,12 +461,14 @@ fn tls_config() -> Result<Arc<ClientConfig>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::crypto::Secret;
 
     #[test]
     fn addresses_are_completed_sensibly() {
         for (typed, url) in [
-            ("cavalry.run", "wss://cavalry.run"),
-            ("https://cavalry.run/", "wss://cavalry.run"),
+            ("cavalry.run", "wss://relay.cavalry.run"),
+            ("https://cavalry.run/", "wss://relay.cavalry.run"),
+            ("relay.cavalry.run", "wss://relay.cavalry.run"),
             ("wss://relay.example.com/team", "wss://relay.example.com/team"),
             ("relay.example.com:7474", "ws://relay.example.com:7474"),
             ("relay.example.com:443", "wss://relay.example.com"),
@@ -452,7 +488,7 @@ mod tests {
         for (long, short) in [
             ("ws://192.168.1.10:7474", "192.168.1.10"),
             ("ws://192.168.1.10:9000", "192.168.1.10:9000"),
-            ("wss://cavalry.run", "cavalry.run"),
+            ("wss://relay.cavalry.run", "relay.cavalry.run"),
             ("wss://relay.example.com/team", "relay.example.com/team"),
             ("ws://[fd7a::1]:7474", "fd7a::1"),
             ("wss://192.168.1.10", "wss://192.168.1.10"),
@@ -462,6 +498,23 @@ mod tests {
         for bad in ["", "ftp://x", "a b", "host:port", "x/\r\nHost: y", "ws://"] {
             assert!(bad.parse::<Address>().is_err(), "{bad:?}");
         }
+    }
+
+    #[test]
+    fn strangers_are_recognised() {
+        let member = |address: &str, secret: Option<Secret>| Member {
+            address: address.parse().unwrap(),
+            keys: Arc::new(Keyring::generate(secret).unwrap()),
+            name: "web-01".into(),
+            known: None,
+            may_share: false,
+            may_count: true,
+        };
+        assert_eq!("cavalry.run".parse::<Address>().unwrap(), Address::public());
+        assert!(member("cavalry.run", None).is_among_strangers());
+        assert!(member("relay.example.com", None).is_among_strangers());
+        assert!(!member("192.168.1.10", None).is_among_strangers());
+        assert!(!member("cavalry.run", Some(Secret::generate().unwrap())).is_among_strangers());
     }
 
     #[test]

@@ -13,6 +13,10 @@ pub fn now() -> i64 {
     Utc::now().timestamp()
 }
 
+pub fn now_millis() -> u64 {
+    Utc::now().timestamp_millis().max(0) as u64
+}
+
 /// The current time as RFC 3339 in UTC, for example `2026-12-22T11:12:03Z`.
 pub fn now_rfc3339() -> String {
     Utc::now().to_rfc3339_opts(SecondsFormat::Secs, true)

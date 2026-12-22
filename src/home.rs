@@ -45,6 +45,11 @@ impl Home {
         self.root.join("relay.key")
     }
 
+    /// How many attacks were defended through the relay on this machine.
+    pub fn relay_stats(&self) -> PathBuf {
+        self.root.join("relay-stats.json")
+    }
+
     pub fn models(&self) -> PathBuf {
         self.root.join("models.json")
     }
