@@ -5,6 +5,7 @@ use std::net::SocketAddr;
 use std::sync::Arc;
 use std::time::Duration;
 
+use cavalry::action::Action;
 use cavalry::attack::Family;
 use cavalry::bundle::Trigger;
 use cavalry::consensus::{self, Standing};
@@ -432,6 +433,7 @@ async fn the_watcher_calls_the_swarm_on_its_own() {
         member: Some(member(&address, "web-01", keys(Some(&secret)))),
         rails: Guardrails::default(),
         limits: LIMITS,
+        is_urgent: true,
     };
     let (events, mut seen) = unbounded_channel();
     let source = Source::open(log.clone()).unwrap();
@@ -448,10 +450,32 @@ async fn the_watcher_calls_the_swarm_on_its_own() {
         panic!("expected an alarm")
     };
     assert!(reasons.iter().any(|r| r.contains("failed logins")), "{reasons:?}");
+    let watch::Event::Urgent { rules, incident_id: Some(incident_id), .. } = next().await else {
+        panic!("expected to hear who to block before the swarm answers")
+    };
+    assert!(rules.len() >= 2);
     let watch::Event::Answered(response) = next().await else { panic!("expected an answer") };
     assert!(response.problem.is_none());
+    assert_eq!(*response.report.id(), incident_id);
     assert_eq!(response.report.incident.trigger, Trigger::Watch);
     assert_eq!(response.report.helpers.len(), 2);
     assert!(response.report.plan.agreed().len() >= 4);
+
+    // Someone else joins the attack while the alarm is still quiet.
+    let more: String = text
+        .lines()
+        .filter(|line| line.starts_with("192.0.2.66"))
+        .map(|line| format!("{}\n", line.replacen("192.0.2.66", "203.0.113.250", 1)))
+        .collect();
+    std::fs::write(&log, text + &more).unwrap();
+    let newcomer = Action::block_ip("203.0.113.250".parse().unwrap());
+    loop {
+        let watch::Event::Urgent { rules, incident_id: None, .. } = next().await else {
+            panic!("the swarm is not called twice")
+        };
+        if rules.contains(&newcomer) {
+            break;
+        }
+    }
     watcher.abort();
 }

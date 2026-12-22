@@ -24,7 +24,7 @@ pub struct StopArgs {
 
 #[derive(clap::Args)]
 pub struct LogsArgs {
-    /// join, watch or relay [default: the only one there is]
+    /// join, watch, relay or auto [default: the only one there is]
     #[arg(value_name = "NAME")]
     name: Option<String>,
     /// Keep printing what is added
@@ -59,18 +59,25 @@ pub fn status(app: &App) -> Result<()> {
             &format!("{} {}, for {since}", pad(&bold(&record.name), 6), record.about),
         );
     }
-    if running.is_empty() {
+    let is_elsewhere = crate::service::is_installed() && !app.home.is_system();
+    if is_elsewhere {
+        ui.mark(Mark::Done, "Auto mode is on. See what it does with `cavalry auto`");
+    } else if running.is_empty() {
         ui.mark(Mark::Open, "Nothing runs in the background");
     }
     for entry in &ledger.entries {
         let rules = count(entry.rules.len(), "rule", "rules");
+        let until = entry.until.as_ref().map(|time| format!(" until {time}"));
         let text = format!(
-            "{rules} from {} on {}, since {}",
-            entry.incident_id, entry.target, entry.applied_at
+            "{rules} from {} on {}, since {}{}",
+            entry.incident_id,
+            entry.target,
+            entry.applied_at,
+            until.unwrap_or_default()
         );
         ui.mark(Mark::Done, &text);
     }
-    if ledger.entries.is_empty() {
+    if ledger.entries.is_empty() && !is_elsewhere {
         ui.mark(Mark::Open, "No rules are active");
     }
     ui.blank();
@@ -81,6 +88,13 @@ pub fn status(app: &App) -> Result<()> {
 pub fn stop(app: &App, args: StopArgs) -> Result<()> {
     let ui = &app.ui;
     let running = background::list(&app.home);
+    // The system would start it again right away.
+    if args.name.as_deref() == Some("auto") {
+        return Err(fail("Auto mode is not stopped like this")
+            .fix("Turn it off with `cavalry auto --off`")
+            .into());
+    }
+    let running: Vec<Record> = running.into_iter().filter(|r| r.name != "auto").collect();
     let wanted: Vec<&Record> =
         running.iter().filter(|r| args.name.as_ref().is_none_or(|name| *name == r.name)).collect();
     if let (Some(name), true) = (&args.name, wanted.is_empty()) {

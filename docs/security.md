@@ -30,6 +30,20 @@ Two votes are needed for an agreed rule. In the public swarm, one internet addre
 
 So the worst that liars can do is agree on a rule against someone your own log shows attacking you, or leave you with the plan of the built-in rules.
 
+## Auto mode
+
+`cavalry auto --on` is your yes to every rule that follows, so these rules get less room:
+
+- Before the swarm has answered, only addresses are blocked, and only those that attacked according to your own log. Everything wider needs two helpers.
+- All the limits above hold. The address you were logged in from when you turned it on is never blocked either. If you connect from changing addresses, put their network into `never_block`.
+- Every rule ends after 24 hours, so a mistake does too.
+- The service runs as root. Its program and its folder belong to root, so a program that runs as you cannot change what it does.
+- In a private swarm, the machines trust each other a little more: one of them can make the others block a public address for a day.
+
+Someone who can make requests from an address you need, such as a shared office line, can get it blocked. `never_block` is for that.
+
+If you set up a Telegram bot, Telegram can read its messages. They name your machine, the kind of attack and the number of rules, and never quote a log. The token is stored where only root can read it.
+
 ## Taking out secrets
 
 The sanitizer knows common shapes of keys, tokens, cookies, passwords, emails, card numbers and private addresses. It also takes out the names of your site, your machine and its users, and strings that look random. It is careful, not perfect. A secret that looks like an ordinary word in a place where nobody expects one can get through. `cavalry sos --preview` prints every line that would leave.
@@ -48,7 +62,7 @@ There is no forward secrecy. Whoever kept the encrypted messages, such as a rela
 
 ## Updates
 
-Long running commands install new releases by themselves. That is the one thing that changes a machine without a question, so it has rules of its own:
+Long running commands install new releases by themselves. Apart from [auto mode](#auto-mode), that is the one thing that changes a machine without a question, so it has rules of its own:
 
 - A release has a list of its files, signed with an Ed25519 key that is not on GitHub. Taking over the GitHub account is not enough to publish an update.
 - The version is signed too, and only a higher one gets installed. Nobody can send you back to an old release.
@@ -65,6 +79,7 @@ When a public relay counts a defended attack, it learns the kind: credential stu
 
 ## What is not covered
 
+- **A crowd of made-up attacks.** Anyone can call the public swarm, and nobody can prove from a log that an attack is real. So one address can have two calls open and make six in ten minutes, and a free helper goes to whoever has the least help. Someone with many addresses can still keep the public swarm busy. Your own defence does not depend on it: the rules that come with Cavalry work without any helper, auto mode blocks attackers before it calls anyone, and nobody without the secret can call a private swarm. A made-up call never changes a rule on the machines in the public swarm that answer it.
 - **Floods that fill your line.** Rules on your server help when the server can still answer. Against gigabits of traffic you need a provider in front of it.
 - **An attacker who is already inside.** Cavalry reads logs. It does not look for malware, and someone with root can change the logs it reads.
 - **Attacks that leave no trace in a log**, or that look exactly like normal visitors.

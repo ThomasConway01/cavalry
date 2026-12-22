@@ -258,3 +258,10 @@ fn problems_have_stable_exit_codes() {
     let (code, answer) = node.json(&["sos", "--log", calm]);
     assert_eq!((code, &answer["attack"]), (0, &Value::Bool(false)));
 }
+
+#[test]
+fn auto_mode_says_whether_it_is_on() {
+    let (code, answer) = Node::new().json(&["auto"]);
+    assert_eq!(code, 0);
+    assert!(answer["on"].is_boolean(), "{answer}");
+}

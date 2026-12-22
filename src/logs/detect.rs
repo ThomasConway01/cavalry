@@ -152,6 +152,11 @@ impl Detector {
         Some(Alarm { reasons, window_secs: self.thresholds.window_secs })
     }
 
+    /// True while an attack that already raised the alarm goes on.
+    pub fn is_still_attacked(&self, now: u64) -> bool {
+        now < self.quiet_until && !self.reasons().is_empty()
+    }
+
     fn reasons(&self) -> Vec<String> {
         let mut reasons = Vec::new();
         for (index, signal) in SIGNALS.into_iter().enumerate() {
@@ -252,6 +257,8 @@ mod tests {
 
         feed(&mut d, "POST /login", 401, "203.0.113.7", 50, 20);
         assert_eq!(d.check(20), None, "still cooling down");
+        assert!(d.is_still_attacked(20));
+        assert!(d.check(100).is_none() && !d.is_still_attacked(100), "it is over");
         feed(&mut d, "POST /login", 401, "203.0.113.7", 50, 330);
         assert!(d.check(330).is_some(), "a new attack after the cooldown is a new alarm");
     }

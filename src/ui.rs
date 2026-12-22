@@ -297,6 +297,15 @@ impl Ui {
     }
 
     /// Anything but a clear yes is a no.
+    /// Like [`Ui::ask`], but what is typed does not show up on the screen.
+    pub fn ask_secret(&self, question: &str) -> String {
+        if !self.is_interactive() {
+            return String::new();
+        }
+        let _ = self.term.write_str(&format!("  {} ", bold(question)));
+        self.term.read_secure_line().unwrap_or_default().trim().to_owned()
+    }
+
     pub fn confirm(&self, question: &str) -> bool {
         let answer = self.ask(&format!("{question} [y/N]"));
         matches!(answer.to_lowercase().as_str(), "y" | "yes")

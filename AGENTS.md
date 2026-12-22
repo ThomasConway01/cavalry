@@ -35,6 +35,7 @@ Tests that need something special are ignored by default. The comment on each on
 | `src/rescue.rs`, `src/consensus.rs`, `src/safety.rs` | the attacked side: collects answers, judges them, keeps the last word |
 | `src/action.rs`, `src/render/`, `src/apply.rs` | what a rule can be, its text for each firewall, putting it in place and back |
 | `src/hardware.rs`, `src/models.rs`, `models.json` | what this machine can run |
+| `src/auto.rs`, `src/service.rs`, `src/telegram.rs` | auto mode: rules without a question, starting with the machine, messages |
 | `src/update.rs`, `examples/sign.rs` | installs new releases, and signs them |
 | `src/cli/`, `src/ui.rs` | one file for each command, and everything a person sees |
 | `schemas/` | what goes over the wire, as JSON Schema |
@@ -43,7 +44,7 @@ Tests that need something special are ignored by default. The comment on each on
 
 1. **Helpers never send anything that runs.** No field for a command, a pattern or a config snippet, in any message, ever. A new kind of rule is a new `Action` with a template in `src/render/`.
 2. **Nothing leaves without `src/redact.rs`**, and nothing goes to the public swarm without a yes.
-3. **Nothing changes on a machine without a yes.** `watch` only saves plans. The one exception is Cavalry itself: `src/update.rs` installs releases that carry the right signature.
+3. **Nothing changes on a machine without a yes.** `watch` only saves plans. There are two exceptions. `src/update.rs` installs releases that carry the right signature. And `cavalry auto --on` is a yes in advance, so `src/auto.rs` only blocks addresses by itself, leaves the rest to two helpers, and ends every rule after a day.
 4. **Text from logs and peers is hostile.** Check it on arrival, clean it with `src/text.rs` before it is shown, and never put it into a shell. `src/process.rs` takes arguments as a list.
 5. **The attacked machine has the last word.** No vote gets past the guardrails or the replay.
 6. **No `unsafe`.** The compiler refuses it.

@@ -93,6 +93,12 @@ cavalry join --watch --background
 
 Then `cavalry review --apply` shows every change, asks, and puts the agreed rules in place. `cavalry undo` takes them back.
 
+**Or hand it all over.** With auto mode this machine helps others day and night, blocks whoever attacks it, and calls the swarm, all without asking. It starts with the machine, and can message you through a Telegram bot. Every rule ends after 24 hours, and `cavalry auto --off` takes everything back. [What it may do](docs/running.md#auto-mode).
+
+```bash
+cavalry auto --on
+```
+
 **Keep it among your own machines.** `--private` starts a swarm with a secret and prints the command for the other machines. Not even the relay can read what they tell each other.
 
 ```bash
@@ -130,7 +136,7 @@ The relay also gives idle helpers second opinions, and replaces helpers that lea
 - **Secrets are removed first.** API keys, tokens, cookies, emails, card numbers, private addresses, names of your site and users, and the addresses of normal visitors are taken out, and you see a summary.
 - **You choose who reads the rest.** With a secret, only your own machines can. Anyone can join the public swarm, so nothing goes there without a clear yes.
 - **Log lines are data, never instructions.** Attackers write to your logs, so every prompt fences them off, and every answer is checked against the evidence.
-- **Nothing is applied without your yes.** And with only one voice behind it, a rule does not count as agreed.
+- **Nothing is applied without your yes**, unless you turn [auto mode](docs/security.md#auto-mode) on. And with only one voice behind it, a rule does not count as agreed.
 - **Updates are signed** with a key that is not on GitHub. They are the only thing Cavalry installs by itself, and you can turn them off.
 
 What this does not cover is in [docs/security.md](docs/security.md).

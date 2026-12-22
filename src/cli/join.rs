@@ -151,12 +151,7 @@ async fn help(
                 if running.is_none() && matches!(event, Event::Connected { .. }) {
                     running = Some(background::ready(&app.home, &about)?);
                 }
-                match event {
-                    Event::Started { .. } => jobs.starts(),
-                    Event::Finished { .. } | Event::Cancelled { .. } => jobs.ends(),
-                    Event::Lost { .. } => jobs = Work::default(),
-                    Event::Connected { .. } => {}
-                }
+                note(&mut jobs, &event);
                 show(app, event, &mut helped).await;
             }
             Some(event) = alarm_inbox.recv() => {
@@ -179,7 +174,17 @@ async fn help(
     }
 }
 
-async fn show(app: &App, event: Event, helped: &mut HashSet<IncidentId>) {
+/// Remembers whether there is still work to do.
+pub fn note(jobs: &mut Work, event: &Event) {
+    match event {
+        Event::Started { .. } => jobs.starts(),
+        Event::Finished { .. } | Event::Cancelled { .. } => jobs.ends(),
+        Event::Lost { .. } => *jobs = Work::default(),
+        Event::Connected { .. } => {}
+    }
+}
+
+pub async fn show(app: &App, event: Event, helped: &mut HashSet<IncidentId>) {
     let ui = &app.ui;
     match event {
         Event::Connected { helpers } => {

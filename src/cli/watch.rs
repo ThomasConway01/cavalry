@@ -16,8 +16,10 @@ use crate::background;
 use crate::defence::Response;
 use crate::link::Member;
 use crate::logs::detect::Thresholds;
+use crate::logs::discover;
 use crate::notify;
 use crate::rescue::Limits;
+use crate::safety::Guardrails;
 use crate::text::{count, list};
 use crate::ui::{Mark, capitalized};
 use crate::watch::{self, Event, Settings, Source};
@@ -29,7 +31,8 @@ use crate::watch::{self, Event, Settings, Source};
   cavalry watch --background              keep watching after you log out
   docker logs --follow web | cavalry watch --log -
 
-It never changes this machine. It saves a plan, and `cavalry review` applies it.")]
+It never changes this machine. It saves a plan, and `cavalry review` applies it.
+`cavalry auto --on` does that by itself.")]
 pub struct Args {
     #[command(flatten)]
     pub watch: WatchArgs,
@@ -40,7 +43,7 @@ pub struct Args {
     background: bool,
 }
 
-#[derive(clap::Args)]
+#[derive(clap::Args, Default)]
 pub struct WatchArgs {
     /// A log file, or - for standard input [default: logs in the usual places]
     #[arg(long, value_name = "FILE")]
@@ -124,8 +127,59 @@ pub fn prepare(
             rails: app.guardrails(),
             // An attack is no time to give up early on a relay that restarts.
             limits: Limits { relay: Duration::from_secs(30), ..Limits::default() },
+            is_urgent: false,
         },
     })
+}
+
+/// How the journal shows up among the logs. The name tells what writes it.
+const SSH_JOURNAL: &str = "the journal of sshd";
+
+/// True when sshd leaves its trace only in the journal.
+fn needs_journal(logs: &[PathBuf]) -> bool {
+    cfg!(target_os = "linux")
+        && std::path::Path::new("/run/systemd/journal").exists()
+        && !logs.iter().any(|path| discover::service_of(path) == Some("ssh"))
+}
+
+/// The logs that auto mode follows, for a person to read.
+pub fn own_logs(app: &App) -> Option<Vec<String>> {
+    let logs = find_logs(app, &[]).unwrap_or_default();
+    let journal = needs_journal(&logs).then(|| SSH_JOURNAL.to_owned());
+    let names: Vec<String> =
+        logs.iter().map(|path| path.display().to_string()).chain(journal).collect();
+    (!names.is_empty()).then_some(names)
+}
+
+/// Everything there is to watch, for auto mode. `None` if that is nothing.
+pub fn prepare_auto(
+    app: &App,
+    member: Option<Member>,
+    node: String,
+    rails: Guardrails,
+) -> Option<Prepared> {
+    let mut prepared = prepare(app, &WatchArgs::default(), member.clone(), node.clone())
+        .unwrap_or_else(|_| Prepared {
+            sources: Vec::new(),
+            thresholds: app.config.thresholds.clone(),
+            settings: Settings {
+                node,
+                logs: Vec::new(),
+                member,
+                rails: Guardrails::default(),
+                limits: Limits { relay: Duration::from_secs(30), ..Limits::default() },
+                is_urgent: true,
+            },
+        });
+    (prepared.settings.rails, prepared.settings.is_urgent) = (rails, true);
+    #[cfg(target_os = "linux")]
+    if needs_journal(&prepared.settings.logs)
+        && let Some(journal) = Source::ssh_journal()
+    {
+        prepared.sources.push(journal);
+        prepared.settings.logs.push(SSH_JOURNAL.into());
+    }
+    (!prepared.sources.is_empty()).then_some(prepared)
 }
 
 pub async fn run(app: &App, args: Args) -> Result<()> {
@@ -194,6 +248,7 @@ pub fn note(attacks: &mut Work, event: &Event) {
     match event {
         Event::Alarm(_) => attacks.starts(),
         Event::Answered(_) | Event::Failed(_) => attacks.ends(),
+        Event::Urgent { .. } => {}
     }
 }
 
@@ -235,6 +290,7 @@ pub async fn show(app: &App, event: Event, has_swarm: bool) -> Result<()> {
             app.notify(&format!("A plan is ready, {rules}"), "Look at it with: cavalry review")
                 .await;
         }
+        Event::Urgent { .. } => {} // auto mode takes care of these
         Event::Failed(error) => {
             let text = format!("{error:#}");
             ui.event("failed", json!({ "error": text }), Mark::Bad, &text);

@@ -95,6 +95,32 @@ launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/run.cavalry.plist
 
 On Windows, press Win and R, open `shell:startup`, and put a shortcut to `cavalry join --background` there.
 
+## Auto mode
+
+`cavalry auto --on` sets up a service that starts with the machine. It uses systemd, launchd or the Task Scheduler, and needs root or an administrator. `cavalry auto` shows whether it is on, and `cavalry auto --off` stops it and takes back every rule. It does this without asking:
+
+1. **It helps others** in the swarm you joined last, or else in the public one. If Ollama is there it uses a model, otherwise the built-in rules.
+2. **It watches** the logs in the usual places, and the journal of sshd on Linux.
+3. **It blocks attackers at once**, in the firewall and in nginx.
+4. **It calls the swarm**, and adds the rules that at least two helpers agree on. The first time it asks whether the public swarm may read your redacted logs. If you say no, the machine defends itself alone.
+5. **It lifts every rule after 24 hours.** Who attacks again is blocked again.
+
+It also protects the network around it, as far as one machine can:
+
+- A Linux machine that passes traffic on, such as a router or a Docker host, blocks attackers for everything behind it too.
+- In a private swarm, the machines that help one of you block its attackers as well. Run `cavalry auto --on` on each of them.
+- It cannot protect a machine whose traffic does not pass through it.
+
+To never block an address, put it into `never_block` in your `config.toml` and run `cavalry auto --on` again. That is how any change to your settings gets to the service. It works with a copy in `/var/lib/cavalry`, on macOS in `/Library/Application Support/Cavalry`, which only root can change. While it is on, use `sudo` with `cavalry status`, `review`, `undo` and `logs auto` to see what it did.
+
+If something else than systemd starts your Linux services, let it run `cavalry auto --run` as root.
+
+### Messages on Telegram
+
+`cavalry auto --on` asks for the token of a Telegram bot. Press Enter if you do not want one. You get a token from [@BotFather](https://t.me/BotFather) with `/newbot`. Then open the link that Cavalry shows and press Start.
+
+The bot writes to you when your machine is attacked, when it put rules in place, and when it helps others, at most every ten minutes. `cavalry auto --on --telegram` sets up another bot, or none if you press Enter.
+
 ## Settings
 
 `~/.cavalry/config.toml` is optional, and so is every line in it. These are all of them. The thresholds show the defaults.
@@ -157,6 +183,7 @@ Everything lives in `~/.cavalry`, readable only by you.
 | `known_relays.json` | keys of relays without TLS, to notice an impostor |
 | `incidents/` | every plan, for `cavalry review` |
 | `applied.json` | active rules, for `cavalry undo` |
+| `auto.json`, `telegram.json` | auto mode and its Telegram bot, only in the folder of the service |
 | `logs/`, `run/` | output and process ids of what runs in the background |
 | `relay-stats.json` | how many attacks were defended through this relay |
 

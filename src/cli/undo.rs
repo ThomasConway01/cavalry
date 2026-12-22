@@ -30,6 +30,14 @@ pub async fn run(app: &App, args: Args) -> Result<()> {
     let ui = &app.ui;
     let ledger = Ledger::load(&app.home.applied())?;
     let last = ledger.entries.last().map(|entry| entry.incident_id.clone());
+    if last.is_none() && crate::service::is_installed() && !app.home.is_system() {
+        let again =
+            if cfg!(windows) { "in a terminal that runs as administrator" } else { "with sudo" };
+        return Err(fail("Auto mode looks after the rules on this machine")
+            .fix(format!("Run this command again {again} to take back its rules"))
+            .fix("Turn it off with `cavalry auto --off`")
+            .into());
+    }
     let Some(last) = last else {
         ui.title("Cavalry undo", "no rules are active");
         ui.json(&json!({ "removed": [] }));

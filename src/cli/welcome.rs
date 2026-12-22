@@ -33,6 +33,7 @@ pub fn run(app: &App) -> Result<()> {
             &[
                 ("cavalry sos", "ask for help now"),
                 ("cavalry watch", "ask for help as soon as an attack starts"),
+                ("cavalry auto --on", "help and defend without asking, day and night"),
                 ("cavalry review", "look at the plan again, and apply it"),
                 ("cavalry undo", "take applied rules back"),
             ],

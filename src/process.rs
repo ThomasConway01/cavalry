@@ -30,6 +30,14 @@ pub async fn output(program: &str, args: &[&str], limit: Duration) -> std::io::R
     })?
 }
 
+/// Like [`read`], for the few programs that look at the terminal they run in.
+pub async fn read_with_terminal(program: &str, args: &[&str]) -> Option<String> {
+    let mut command = command(program);
+    command.args(args).stdin(Stdio::inherit());
+    let output = timeout(Duration::from_secs(5), command.output()).await.ok()?.ok()?;
+    output.status.success().then(|| String::from_utf8_lossy(&output.stdout).into_owned())
+}
+
 /// Standard output of a program that is expected to succeed quickly.
 pub async fn read(program: &str, args: &[&str]) -> Option<String> {
     let output = output(program, args, Duration::from_secs(5)).await.ok()?;

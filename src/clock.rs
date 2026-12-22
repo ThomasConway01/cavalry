@@ -22,6 +22,11 @@ pub fn now_rfc3339() -> String {
     Utc::now().to_rfc3339_opts(SecondsFormat::Secs, true)
 }
 
+/// Unix seconds as RFC 3339 in UTC.
+pub fn rfc3339(time: i64) -> String {
+    DateTime::from_timestamp(time, 0).unwrap_or_default().to_rfc3339_opts(SecondsFormat::Secs, true)
+}
+
 /// Local wall clock time for event lines, for example `11:42:03`.
 pub fn wall_clock() -> String {
     Local::now().format("%H:%M:%S").to_string()

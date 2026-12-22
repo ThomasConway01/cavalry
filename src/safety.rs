@@ -113,7 +113,7 @@ impl Guardrails {
     /// Adds what this machine can find out about itself: its own outbound
     /// address and the client address of the current SSH session.
     pub fn with_local_addresses(mut self) -> Self {
-        if let Some(ip) = ssh_client(std::env::var("SSH_CONNECTION").ok().as_deref()) {
+        if let Some(ip) = ssh_session() {
             self.protect(ip.into(), "your SSH session comes from it");
         }
         if let Some(ip) = outbound_address() {
@@ -146,6 +146,11 @@ impl Guardrails {
             None => Ok(()),
         }
     }
+}
+
+/// Where the person at this terminal is logged in from.
+pub fn ssh_session() -> Option<IpAddr> {
+    ssh_client(std::env::var("SSH_CONNECTION").ok().as_deref())
 }
 
 fn ssh_client(value: Option<&str>) -> Option<IpAddr> {

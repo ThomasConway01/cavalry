@@ -41,6 +41,9 @@ pub struct Entry {
     pub incident_id: IncidentId,
     pub target: Target,
     pub applied_at: String,
+    /// When auto mode takes the rules back. A person decides that alone.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub until: Option<String>,
     pub site: Site,
     pub rules: Vec<Action>,
 }
@@ -170,6 +173,8 @@ pub struct Machine {
     /// Without IPv6 no such address can reach this machine, and firewall tools
     /// refuse rules for it.
     has_ipv6: bool,
+    /// It passes traffic on, to containers or to a network behind it.
+    forwards: bool,
     is_root: bool,
 }
 
@@ -182,7 +187,14 @@ impl Machine {
             Some(Err(problem)) => (None, Some(format!("{problem:#}"))),
             None => (None, None),
         };
-        Machine { nginx, nginx_problem, firewall, has_ipv6: has_ipv6(firewall), is_root }
+        Machine {
+            nginx,
+            nginx_problem,
+            firewall,
+            has_ipv6: has_ipv6(firewall),
+            forwards: forwards(),
+            is_root,
+        }
     }
 
     /// Where the rules of an incident belong. The web server knows most about a
@@ -197,6 +209,13 @@ impl Machine {
             targets.extend(self.firewall.filter(|_| !site.behind_proxy));
         }
         targets
+    }
+
+    /// Every place that can stop an attacker. Auto mode uses all of them.
+    pub fn every_target(&self, stack: &[String], site: Site) -> Vec<Target> {
+        let has_nginx = self.nginx.is_some() && stack.iter().any(|s| s == "nginx");
+        let nginx = has_nginx.then_some(Target::Nginx);
+        nginx.into_iter().chain(self.firewall.filter(|_| !site.behind_proxy)).collect()
     }
 
     /// True when Cavalry can apply rules for this target here.
@@ -263,11 +282,14 @@ impl Machine {
                 };
                 let (from, to) = (usable(from), usable(&to));
                 let gone = from.iter().filter(|net| !to.contains(net));
-                let gone = gone.filter_map(|net| firewall::unblock(target, net)).map(|command| {
-                    Step::Run { command: self.elevate(command), input: None, optional: true }
+                let gone = gone.flat_map(|net| firewall::unblock(target, net, self.forwards));
+                let gone = gone.map(|command| Step::Run {
+                    command: self.elevate(command),
+                    input: None,
+                    optional: true,
                 });
                 let new = to.iter().filter(|net| !from.contains(net));
-                let new = new.filter_map(|net| firewall::block(target, net));
+                let new = new.flat_map(|net| firewall::block(target, net, self.forwards));
                 let new = new.map(|command| Step::run(self.elevate(command)));
                 Ok(gone.chain(new).collect())
             }
@@ -301,10 +323,31 @@ impl Change {
             incident_id: incident_id.clone(),
             target,
             applied_at: crate::clock::now_rfc3339(),
+            until: None,
             site,
             rules: rules.iter().filter(|r| target.can_express(r)).cloned().collect(),
         });
         Self::between(machine, target, ledger, after)
+    }
+
+    /// Lets the rules that were just added end by themselves.
+    pub fn until(mut self, time: String) -> Self {
+        if let Some(entry) = self.ledger.entries.last_mut() {
+            entry.until = Some(time);
+        }
+        self
+    }
+
+    /// Puts all rules of a target back, after a firewall that forgets them.
+    pub fn restore(machine: &Machine, ledger: &Ledger, target: Target) -> Result<Self> {
+        let mut after = ledger.clone();
+        for entry in after.entries.iter_mut().filter(|entry| entry.target == target) {
+            entry.applied_at = crate::clock::now_rfc3339();
+        }
+        let (rules, site, note) = (ledger.rules(target), ledger.site(target), ledger.note(target));
+        let steps = machine.steps(target, &[], &rules, site, &note)?;
+        let rollback = machine.steps(target, &rules, &[], site, &note)?;
+        Ok(Change { target, steps, rollback, ledger: after })
     }
 
     /// Takes the rules of an incident off a target.
@@ -562,14 +605,14 @@ fn is_writable(_: &Path) -> bool {
 }
 
 #[cfg(unix)]
-async fn is_root() -> bool {
+pub async fn is_root() -> bool {
     rustix::process::geteuid().is_root()
 }
 
 /// An elevated process has a high integrity level. The name of the group is
 /// translated on every system, its identifier is not.
 #[cfg(not(unix))]
-async fn is_root() -> bool {
+pub async fn is_root() -> bool {
     let groups = process::read("whoami", &["/groups"]).await.unwrap_or_default();
     ["S-1-16-12288", "S-1-16-16384"].iter().any(|level| groups.contains(level))
 }
@@ -588,6 +631,11 @@ async fn host_firewall() -> Option<Target> {
             found.iter().any(|p| Path::new(p).exists()).then_some(Target::Iptables)
         }
     }
+}
+
+fn forwards() -> bool {
+    let setting = fs::read_to_string("/proc/sys/net/ipv4/ip_forward").unwrap_or_default();
+    setting.trim() == "1"
 }
 
 fn has_ipv6(firewall: Option<Target>) -> bool {
@@ -617,6 +665,7 @@ mod tests {
             nginx_problem: None,
             firewall: Some(Target::Ufw),
             has_ipv6: true,
+            forwards: false,
             is_root,
         }
     }
@@ -715,6 +764,32 @@ mod tests {
     }
 
     #[test]
+    fn what_is_behind_this_machine_is_protected_too() {
+        let mut machine = machine(true);
+        (machine.firewall, machine.forwards) = (Some(Target::Iptables), true);
+        let (ledger, rules) = (Ledger::default(), [ip("203.0.113.7")]);
+        let site = Site::default();
+        let change =
+            Change::apply(&machine, &ledger, Target::Iptables, &id("aaaaaa"), &rules, site)
+                .unwrap()
+                .until("2026-12-23T00:00:00Z".into());
+        let rule = "-s 203.0.113.7 -m comment --comment cavalry -j DROP";
+        assert_eq!(
+            titles(&change),
+            [format!("Run iptables -I INPUT {rule}"), format!("Run iptables -I FORWARD {rule}")]
+        );
+        let ledger = change.ledger;
+        assert!(ledger.entries[0].until.is_some());
+        let again = Change::restore(&machine, &ledger, Target::Iptables).unwrap();
+        assert_eq!(again.steps, change.steps, "after a restart of the machine");
+        let undo = Change::undo(&machine, &ledger, &ledger.entries[0]).unwrap();
+        assert_eq!(
+            titles(&undo),
+            [format!("Run iptables -D INPUT {rule}"), format!("Run iptables -D FORWARD {rule}")]
+        );
+    }
+
+    #[test]
     fn rules_go_where_they_work() {
         let mut machine = machine(true);
         let stack = |names: &[&str]| names.iter().map(|n| n.to_string()).collect::<Vec<_>>();
@@ -734,6 +809,9 @@ mod tests {
             [Target::Nginx, Target::Ufw]
         );
         assert_eq!(machine.targets(&stack(&["ssh"]), direct), [Target::Ufw]);
+        let every = |site| machine.every_target(&stack(&["nginx"]), site);
+        assert_eq!(every(direct), [Target::Nginx, Target::Ufw]);
+        assert_eq!(every(proxied), [Target::Nginx], "it would block the proxy");
     }
 
     #[test]

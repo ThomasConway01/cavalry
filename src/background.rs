@@ -86,7 +86,14 @@ impl Log {
 
 /// True inside the detached process.
 pub fn is_detached() -> bool {
-    std::env::var_os(MARKER).is_some()
+    own_name().is_some()
+}
+
+/// The name of the record of this process, unless it runs in a terminal. The
+/// service of auto mode is started by the system, which sets no marker.
+fn own_name() -> Option<String> {
+    let is_service = || std::env::args().skip(1).take(2).eq(crate::service::ARGS);
+    std::env::var(MARKER).ok().or_else(|| is_service().then(|| "auto".to_owned()))
 }
 
 fn record_path(home: &Home, name: &str) -> PathBuf {
@@ -134,6 +141,18 @@ pub fn launch(home: &Home, name: &str, secret: Option<&Secret>) -> Result<Record
     bail!("cavalry {name} did not get ready, its log is {}", log.display())
 }
 
+/// Waits for a process that the system started.
+pub async fn wait_for(home: &Home, name: &str) -> Result<Record> {
+    let started = Instant::now();
+    while started.elapsed() < START_LIMIT {
+        if let Some(record) = find(home, name) {
+            return Ok(record);
+        }
+        tokio::time::sleep(Duration::from_millis(200)).await;
+    }
+    Err(last_error(&read_end(&log_path(home, name), 8192).unwrap_or_default()).into())
+}
+
 /// The command that is running right now, with another program.
 fn again(program: &Path, secret: Option<&Secret>) -> Command {
     let mut command = Command::new(program);
@@ -168,7 +187,12 @@ pub fn restart(_: &Home, program: &Path, secret: Option<&Secret>) -> Result<Infa
 /// waits until this one has let go of its port. A terminal would not wait for it.
 #[cfg(windows)]
 pub fn restart(home: &Home, program: &Path, secret: Option<&Secret>) -> Result<Infallible> {
-    let Ok(name) = std::env::var(MARKER) else { bail!("because it runs in a terminal") };
+    let Some(name) = own_name() else { bail!("because it runs in a terminal") };
+    if std::env::var_os(MARKER).is_none() {
+        // The Task Scheduler starts auto mode again within a minute.
+        let _ = fs::remove_file(record_path(home, &name));
+        std::process::exit(0);
+    }
     let mut command = again(program, secret);
     command.env(AFTER, std::process::id().to_string());
     hide(&mut command, Log::open(log_path(home, &name))?.file)?;
@@ -238,7 +262,7 @@ fn keep_handles_private() -> Result<()> {
 /// Leaves the terminal behind, so closing it does not end this process. Returns
 /// where to write instead, or `None` in the foreground.
 pub fn detach() -> Option<Log> {
-    let name = std::env::var(MARKER).ok()?;
+    let name = own_name()?;
     #[cfg(windows)]
     if let Some(pid) = std::env::var(AFTER).ok().and_then(|pid| pid.parse().ok()) {
         let asked = Instant::now();
@@ -259,7 +283,7 @@ pub struct Running {
 
 /// Tells the terminal that everything works. Does nothing in the foreground.
 pub fn ready(home: &Home, about: &str) -> Result<Option<Running>> {
-    let Ok(name) = std::env::var(MARKER) else { return Ok(None) };
+    let Some(name) = own_name() else { return Ok(None) };
     let pid = std::process::id();
     let record = Record {
         started: start_time(pid).context("could not read the start time of this process")?,

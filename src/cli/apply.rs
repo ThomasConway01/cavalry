@@ -207,6 +207,13 @@ async fn carry_out(
         }
         return Ok(args.apply);
     }
+    // Two ledgers for one firewall would undo each other's rules.
+    let is_auto = crate::service::is_installed() && !app.home.is_system();
+    if is_auto && args.apply {
+        return Err(fail("Auto mode looks after the rules on this machine")
+            .fix("Turn it off with `cavalry auto --off` to apply rules by hand")
+            .into());
+    }
     // For most firewalls the commands are the rules.
     let commands: Option<Vec<String>> = change.steps.iter().map(|s| s.plain_command()).collect();
     if let Some(commands) = commands {
@@ -219,7 +226,7 @@ async fn carry_out(
         ui.text(if args.dry_run { "Applying this would" } else { "To apply this, Cavalry will" });
         show_steps(app, &change);
     }
-    if args.dry_run {
+    if args.dry_run || is_auto {
         return Ok(false);
     }
     if !args.yes {

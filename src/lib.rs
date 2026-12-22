@@ -17,6 +17,8 @@ pub mod text;
 #[cfg(feature = "cli")]
 pub mod apply;
 #[cfg(feature = "cli")]
+pub mod auto;
+#[cfg(feature = "cli")]
 pub mod background;
 #[cfg(feature = "cli")]
 pub mod cli;
@@ -58,6 +60,10 @@ pub mod render;
 pub mod report;
 #[cfg(feature = "cli")]
 pub mod rescue;
+#[cfg(feature = "cli")]
+pub mod service;
+#[cfg(feature = "cli")]
+pub mod telegram;
 #[cfg(feature = "cli")]
 pub mod ui;
 #[cfg(feature = "cli")]

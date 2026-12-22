@@ -2,6 +2,7 @@
 //! The command line. Each command has its own file.
 
 mod apply;
+mod auto;
 mod background;
 mod doctor;
 mod engine;
@@ -71,6 +72,8 @@ enum Command {
     Sos(sos::Args),
     /// Follow logs, and call the swarm when an attack starts
     Watch(watch::Args),
+    /// Help and defend without asking, day and night
+    Auto(auto::Args),
     /// Look at a plan again, and apply it
     Review(review::Args),
     /// Take applied rules back
@@ -129,6 +132,7 @@ async fn run(command: Option<Command>, ui: Ui) -> Result<u8> {
         Some(Command::Join(args)) => join::run(&app, args).await,
         Some(Command::Sos(args)) => return sos::run(&app, args).await,
         Some(Command::Watch(args)) => watch::run(&app, args).await,
+        Some(Command::Auto(args)) => return auto::run(&app, args).await,
         Some(Command::Review(args)) => review::run(&app, args).await,
         Some(Command::Undo(args)) => undo::run(&app, args).await,
         Some(Command::Invite) => swarm::invite(&app),

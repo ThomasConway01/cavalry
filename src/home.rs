@@ -15,8 +15,12 @@ pub struct Home {
 
 impl Home {
     pub fn locate() -> Result<Self> {
+        let system = Home::system();
         let root = match std::env::var_os("CAVALRY_HOME").filter(|v| !v.is_empty()) {
             Some(path) => PathBuf::from(path),
+            // Only root can see this file, and then the rules on this machine
+            // are the ones of auto mode.
+            None if system.auto().exists() => return Ok(system),
             None => std::env::home_dir()
                 .context("could not find your home folder, set CAVALRY_HOME")?
                 .join(".cavalry"),
@@ -26,6 +30,21 @@ impl Home {
 
     pub fn at(root: impl Into<PathBuf>) -> Self {
         Home { root: root.into() }
+    }
+
+    /// The folder of auto mode. It belongs to the system, not to a person.
+    pub fn system() -> Self {
+        Home::at(if cfg!(windows) {
+            r"C:\Windows\System32\config\systemprofile\.cavalry"
+        } else if cfg!(target_os = "macos") {
+            "/Library/Application Support/Cavalry/data"
+        } else {
+            "/var/lib/cavalry"
+        })
+    }
+
+    pub fn is_system(&self) -> bool {
+        self.root == Home::system().root
     }
 
     pub fn root(&self) -> &Path {
@@ -70,6 +89,16 @@ impl Home {
     /// The relay and the secret from the last `join`.
     pub fn swarm(&self) -> PathBuf {
         self.root.join("swarm.json")
+    }
+
+    /// Exists while auto mode is on.
+    pub fn auto(&self) -> PathBuf {
+        self.root.join("auto.json")
+    }
+
+    /// The bot that auto mode writes to its person with.
+    pub fn telegram(&self) -> PathBuf {
+        self.root.join("telegram.json")
     }
 
     /// Records of background processes.

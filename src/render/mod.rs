@@ -102,9 +102,10 @@ pub fn text(target: Target, rules: &[Action], site: Site, note: &str) -> String 
         _ => {
             let mut out = format!("# {note}\n");
             for net in networks(rules) {
-                let command = firewall::block(target, &net).expect("a command line firewall");
-                out.push_str(&shell_line(&command));
-                out.push('\n');
+                for command in firewall::block(target, &net, false) {
+                    out.push_str(&shell_line(&command));
+                    out.push('\n');
+                }
             }
             out
         }
