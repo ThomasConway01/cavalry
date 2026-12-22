@@ -1,0 +1,4 @@
+# Written by Thomas Conway
+# The same line endings everywhere. Windows would change them, and the tests compare text.
+* text=auto eol=lf
+*.png binary
