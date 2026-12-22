@@ -1,0 +1,63 @@
+{
+  "schema": "cavalry/models/v1",
+  "tiers": [
+    {
+      "min_gb": 0,
+      "abliterated": [
+        { "name": "huihui_ai/gemma-4-abliterated:E4b-qat", "size_gb": 6.29, "kv_mib_per_1k": 16, "fixed_mib": 40 },
+        { "name": "huihui_ai/qwen3.5-abliterated:4B", "size_gb": 3.32, "kv_mib_per_1k": 32, "fixed_mib": 48 },
+        { "name": "huihui_ai/qwen3.5-abliterated:2B", "size_gb": 1.95, "kv_mib_per_1k": 12, "fixed_mib": 40 },
+        { "name": "huihui_ai/qwen3.5-abliterated:0.8B", "size_gb": 1.04, "kv_mib_per_1k": 12, "fixed_mib": 40 }
+      ],
+      "defensive": [
+        { "name": "gemma4:e4b", "size_gb": 6.58, "kv_mib_per_1k": 16, "fixed_mib": 40 },
+        { "name": "gemma4:e4b-it-qat", "size_gb": 6.15, "kv_mib_per_1k": 16, "fixed_mib": 40 },
+        { "name": "qwen3.5:4b", "size_gb": 3.32, "kv_mib_per_1k": 32, "fixed_mib": 48 },
+        { "name": "qwen3.5:2b", "size_gb": 2.68, "kv_mib_per_1k": 12, "fixed_mib": 40 },
+        { "name": "qwen3.5:0.8b", "size_gb": 1.32, "kv_mib_per_1k": 12, "fixed_mib": 40 }
+      ]
+    },
+    {
+      "min_gb": 8,
+      "abliterated": [
+        { "name": "huihui_ai/foundation-sec-abliterated:8b", "size_gb": 4.92, "kv_mib_per_1k": 128, "fixed_mib": 0 }
+      ],
+      "defensive": [
+        { "name": "hf.co/mradermacher/Foundation-Sec-8B-Instruct-GGUF:Q4_K_M", "size_gb": 4.92, "kv_mib_per_1k": 128, "fixed_mib": 0 }
+      ]
+    },
+    {
+      "min_gb": 12,
+      "abliterated": [
+        { "name": "hf.co/culturerevolt/gemma-4-12b-heretic-abliterated-GGUF:Q6_K", "size_gb": 9.96, "kv_mib_per_1k": 16, "fixed_mib": 480 },
+        { "name": "hf.co/culturerevolt/gemma-4-12b-heretic-abliterated-GGUF:Q4_K_M", "size_gb": 7.56, "kv_mib_per_1k": 16, "fixed_mib": 480 },
+        { "name": "huihui_ai/qwen2.5-coder-abliterate:14b", "size_gb": 8.99, "kv_mib_per_1k": 192, "fixed_mib": 0 }
+      ],
+      "defensive": [
+        { "name": "gemma4:12b", "size_gb": 8.02, "kv_mib_per_1k": 16, "fixed_mib": 480 },
+        { "name": "gemma4:12b-it-qat", "size_gb": 7.15, "kv_mib_per_1k": 16, "fixed_mib": 480 },
+        { "name": "qwen2.5-coder:14b", "size_gb": 8.99, "kv_mib_per_1k": 192, "fixed_mib": 0 }
+      ]
+    },
+    {
+      "min_gb": 16,
+      "abliterated": [
+        { "name": "huihui_ai/gpt-oss-abliterated:20b", "size_gb": 13.79, "kv_mib_per_1k": 24, "fixed_mib": 18 }
+      ],
+      "defensive": [
+        { "name": "gpt-oss:20b", "size_gb": 13.79, "kv_mib_per_1k": 24, "fixed_mib": 18 }
+      ]
+    },
+    {
+      "min_gb": 24,
+      "abliterated": [
+        { "name": "huihui_ai/gemma-4-abliterated:26b", "size_gb": 17.99, "kv_mib_per_1k": 20, "fixed_mib": 300 },
+        { "name": "huihui_ai/Qwen3.8-abliterated:27b", "size_gb": 17.74, "kv_mib_per_1k": 64, "fixed_mib": 150 }
+      ],
+      "defensive": [
+        { "name": "gemma4:26b", "size_gb": 18.73, "kv_mib_per_1k": 20, "fixed_mib": 300 },
+        { "name": "qwen3.8:27b", "size_gb": 17.74, "kv_mib_per_1k": 64, "fixed_mib": 150 }
+      ]
+    }
+  ]
+}

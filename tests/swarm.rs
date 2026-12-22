@@ -1,0 +1,234 @@
+// Written by Thomas Conway
+//! Whole swarms over real sockets, with the built-in rules as the engine.
+
+use std::net::SocketAddr;
+use std::sync::Arc;
+use std::time::Duration;
+
+use cavalry::bundle::Trigger;
+use cavalry::consensus::{self, Standing};
+use cavalry::crypto::{Keyring, NodeId, Secret};
+use cavalry::engine::Engine;
+use cavalry::helper::{Event, Helper};
+use cavalry::link::{Address, Card, KnownRelays, Link, OpenError};
+use cavalry::logs::analyze::{Context, analyze};
+use cavalry::logs::synthetic::{INJECTION, STUFFING, attack_log};
+use cavalry::proposal::Role;
+use cavalry::relay::{Admission, Relay, Settings};
+use cavalry::rescue::{Limits, Outcome, call_for_help};
+use cavalry::safety::Guardrails;
+use tokio::sync::mpsc::{UnboundedReceiver, unbounded_channel};
+use tokio::task::JoinHandle;
+use tokio::time::timeout;
+
+const LIMITS: Limits =
+    Limits { first_helper: Duration::from_secs(3), total: Duration::from_secs(20) };
+
+fn keys(secret: Option<&Secret>) -> Keyring {
+    Keyring::generate(secret.cloned()).unwrap()
+}
+
+async fn relay(admission: Admission, listen: SocketAddr) -> (Address, JoinHandle<()>) {
+    let settings = Settings { listen, admission, keys: keys(None), tls: None };
+    let relay = Relay::bind(settings, unbounded_channel().0).await.unwrap();
+    let address = relay.address().unwrap().to_string().parse().unwrap();
+    (address, tokio::spawn(relay.run()))
+}
+
+fn local() -> SocketAddr {
+    "127.0.0.1:0".parse().unwrap()
+}
+
+fn helper(address: &Address, name: &str, keys: Keyring) -> (JoinHandle<()>, UnboundedReceiver<Event>) {
+    let (events, receiver) = unbounded_channel();
+    let helper = Helper {
+        address: address.clone(),
+        keys: Arc::new(keys),
+        name: name.into(),
+        engine: Engine::Rules,
+        tier_gb: 8,
+        known: None,
+    };
+    (tokio::spawn(async move { helper.run(events).await.unwrap() }), receiver)
+}
+
+async fn connected(events: &mut UnboundedReceiver<Event>) {
+    let wait = async {
+        while let Some(event) = events.recv().await {
+            if matches!(event, Event::Connected { .. }) {
+                return;
+            }
+        }
+        panic!("the helper stopped");
+    };
+    timeout(Duration::from_secs(10), wait).await.expect("the helper connects");
+}
+
+async fn victim(address: &Address, keys: &Keyring) -> Result<Link, OpenError> {
+    Link::open(address, keys, &Card { name: "web-01".into(), helper: None }, None).await
+}
+
+async fn sos(address: &Address, keys: &Keyring, log: &str) -> Outcome {
+    let context = Context {
+        node: "web-01".into(),
+        trigger: Trigger::Simulation,
+        stack: vec!["nginx".into()],
+        note: None,
+    };
+    let incident = analyze(log).bundle(context, 90).unwrap();
+    let mut link = victim(address, keys).await.map_err(anyhow::Error::from).unwrap();
+    call_for_help(&mut link, keys, &incident, LIMITS, |_, _| ()).await.unwrap()
+}
+
+#[tokio::test]
+async fn a_swarm_defends_a_node() {
+    let secret = Secret::generate().unwrap();
+    let (address, _relay) = relay(Admission::Swarm(secret.swarm()), local()).await;
+    let mut helpers = Vec::new();
+    for name in ["gpu-box", "mac-studio", "tower"] {
+        let (task, mut events) = helper(&address, name, keys(Some(&secret)));
+        connected(&mut events).await;
+        helpers.push((task, events));
+    }
+
+    let log = attack_log(90);
+    let outcome = sos(&address, &keys(Some(&secret)), &log).await;
+    assert_eq!(outcome.rejected, []);
+    assert_eq!(outcome.helpers.len(), 3);
+    for role in Role::ALL {
+        assert!(outcome.proposals.iter().any(|p| p.proposal.role == role), "nobody did {role}");
+    }
+
+    let analysis = analyze(&log);
+    let plan = consensus::build(&outcome.proposals, &analysis, &Guardrails::default());
+    for attacker in STUFFING.into_iter().chain([INJECTION]) {
+        let label = format!("Block {attacker}");
+        let rule = plan.rules.iter().find(|r| r.action.label() == label).expect(&label);
+        assert_eq!(rule.standing, Standing::Agreed, "{label}");
+    }
+    let share = plan.agreed.attack_hits * 100 / plan.agreed.attack_total;
+    assert!(share >= 95 && !plan.agreed.hurts_visitors(), "{:?}", plan.agreed);
+}
+
+#[tokio::test]
+async fn one_helper_is_enough() {
+    let secret = Secret::generate().unwrap();
+    let (address, _relay) = relay(Admission::Swarm(secret.swarm()), local()).await;
+    let (_task, mut events) = helper(&address, "gpu-box", keys(Some(&secret)));
+    connected(&mut events).await;
+    let log = attack_log(60);
+    let outcome = sos(&address, &keys(Some(&secret)), &log).await;
+    assert_eq!(outcome.proposals.len(), Role::ALL.len());
+    let plan = consensus::build(&outcome.proposals, &analyze(&log), &Guardrails::default());
+    assert!(!plan.rules.is_empty() && plan.agreed().is_empty(), "one voice is not an agreement");
+}
+
+#[tokio::test]
+async fn a_helper_that_joins_late_still_helps() {
+    let secret = Secret::generate().unwrap();
+    let (address, _relay) = relay(Admission::Swarm(secret.swarm()), local()).await;
+    let late = {
+        let (address, secret) = (address.clone(), secret.clone());
+        tokio::spawn(async move {
+            tokio::time::sleep(Duration::from_millis(400)).await;
+            helper(&address, "late", keys(Some(&secret)))
+        })
+    };
+    let outcome = sos(&address, &keys(Some(&secret)), &attack_log(30)).await;
+    assert_eq!(outcome.helpers.len(), 1);
+    drop(late.await);
+}
+
+#[tokio::test]
+async fn nobody_answers_when_nobody_is_there() {
+    let secret = Secret::generate().unwrap();
+    let (address, _relay) = relay(Admission::Swarm(secret.swarm()), local()).await;
+    let outcome = sos(&address, &keys(Some(&secret)), &attack_log(30)).await;
+    assert!(outcome.proposals.is_empty());
+}
+
+#[tokio::test]
+async fn an_open_relay_keeps_swarms_apart() {
+    let (address, _relay) = relay(Admission::Open, local()).await;
+    let (ours, theirs) = (Secret::generate().unwrap(), Secret::generate().unwrap());
+    let (_task, mut events) = helper(&address, "stranger", keys(Some(&theirs)));
+    connected(&mut events).await;
+    let outcome = sos(&address, &keys(Some(&ours)), &attack_log(30)).await;
+    assert!(outcome.proposals.is_empty(), "a stranger must never see the incident");
+    assert!(events.try_recv().is_err(), "nor hear about it");
+}
+
+fn why(result: Result<Link, OpenError>) -> String {
+    match result {
+        Ok(_) => "it was let in".into(),
+        Err(OpenError::Denied(error)) => error.to_string(),
+        Err(OpenError::Unreachable(error)) => format!("unreachable: {error}"),
+    }
+}
+
+#[tokio::test]
+async fn only_members_get_in() {
+    let secret = Secret::generate().unwrap();
+    let (address, _relay) = relay(Admission::Swarm(secret.swarm()), local()).await;
+    assert!(victim(&address, &keys(Some(&secret))).await.is_ok());
+    let wrong = keys(Some(&Secret::generate().unwrap()));
+    assert!(why(victim(&address, &wrong).await).contains("secret is missing or wrong"));
+    assert!(why(victim(&address, &keys(None)).await).contains("secret is missing or wrong"));
+
+    let (address, _relay) = relay(Admission::Open, local()).await;
+    assert!(why(victim(&address, &keys(None)).await).contains("needs a swarm secret"));
+}
+
+#[tokio::test]
+async fn listed_keys_get_in_without_a_secret() {
+    let (web, gpu, stranger) = (keys(None), keys(None), keys(None));
+    let listed: Vec<NodeId> = vec![web.id(), gpu.id()];
+    let (address, _relay) = relay(Admission::Keys(listed.into_iter().collect()), local()).await;
+    let reason = why(victim(&address, &stranger).await);
+    assert!(reason.contains(&stranger.id().to_string()), "it says which key to add: {reason}");
+
+    let (_task, mut events) = helper(&address, "gpu-box", gpu);
+    connected(&mut events).await;
+    let outcome = sos(&address, &web, &attack_log(30)).await;
+    assert_eq!(outcome.helpers.len(), 1);
+}
+
+#[tokio::test]
+async fn helpers_come_back_after_the_relay_restarts() {
+    let secret = Secret::generate().unwrap();
+    let admission = Admission::Swarm(secret.swarm());
+    let (address, first) = relay(admission.clone(), local()).await;
+    let (_task, mut events) = helper(&address, "gpu-box", keys(Some(&secret)));
+    connected(&mut events).await;
+    first.abort();
+    let _ = first.await;
+    let listen = format!("127.0.0.1:{}", address.port).parse().unwrap();
+    let (_, _second) = relay(admission, listen).await;
+    connected(&mut events).await;
+}
+
+#[tokio::test]
+async fn a_swapped_relay_is_noticed() {
+    let secret = Secret::generate().unwrap();
+    let admission = Admission::Swarm(secret.swarm());
+    let dir = tempfile::tempdir().unwrap();
+    let known = KnownRelays(dir.path().join("known.json"));
+    let node = keys(Some(&secret));
+    let card = Card { name: "web-01".into(), helper: None };
+
+    let (address, first) = relay(admission.clone(), local()).await;
+    assert!(Link::open(&address, &node, &card, Some(&known)).await.is_ok());
+    first.abort();
+    let _ = first.await;
+    let listen = format!("127.0.0.1:{}", address.port).parse().unwrap();
+    let (_, _impostor) = relay(admission, listen).await;
+    assert!(why(Link::open(&address, &node, &card, Some(&known)).await).contains("different key"));
+}
+
+#[tokio::test]
+async fn an_unreachable_relay_says_what_to_do() {
+    let port = tokio::net::TcpListener::bind(local()).await.unwrap().local_addr().unwrap().port();
+    let address: Address = format!("127.0.0.1:{port}").parse().unwrap();
+    let reason = why(victim(&address, &keys(None)).await);
+    assert!(reason.contains("Could not reach the relay"), "{reason}");
+}
