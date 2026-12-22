@@ -1,0 +1,100 @@
+# Written by Thomas Conway
+#
+# Pushing a tag such as v1.0.0 builds every platform and publishes a release.
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+  pull_request:
+    paths: [.github/workflows/release.yml, .cargo/config.toml]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  build:
+    name: ${{ matrix.system }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { system: linux-x86_64, os: ubuntu-latest, targets: x86_64-unknown-linux-musl }
+          - { system: linux-arm64, os: ubuntu-24.04-arm, targets: aarch64-unknown-linux-musl }
+          - { system: macos, os: macos-latest, targets: aarch64-apple-darwin x86_64-apple-darwin }
+          - { system: windows-x86_64, os: windows-latest, targets: x86_64-pc-windows-msvc }
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v6
+      - name: The tag and Cargo.toml name the same version
+        if: github.ref_type == 'tag'
+        run: grep -qx "version = \"${GITHUB_REF_NAME#v}\"" Cargo.toml
+      - name: Install a C compiler for static builds
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y musl-tools
+      - run: rustup toolchain install stable --profile minimal && rustup default stable
+      - name: Build, try and pack
+        run: |
+          mkdir dist
+          for target in ${{ matrix.targets }}; do
+            rustup target add "$target"
+            cargo build --locked --release --target "$target"
+            folder=target/$target/release
+            "$folder/cavalry" simulate
+            case "$target" in
+              *linux*) tar -czf "dist/cavalry-${{ matrix.system }}.tar.gz" -C "$folder" cavalry ;;
+              aarch64-apple*) tar -czf dist/cavalry-macos-arm64.tar.gz -C "$folder" cavalry ;;
+              x86_64-apple*) tar -czf dist/cavalry-macos-x86_64.tar.gz -C "$folder" cavalry ;;
+              *windows*) 7z a "dist/cavalry-${{ matrix.system }}.zip" "./$folder/cavalry.exe" ;;
+            esac
+          done
+          ls -l dist
+      - uses: actions/upload-artifact@v6
+        with:
+          name: cavalry-${{ matrix.system }}
+          path: dist/*
+          if-no-files-found: error
+
+  publish:
+    if: github.ref_type == 'tag'
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v7
+        with:
+          path: dist
+          merge-multiple: true
+      - run: cd dist && sha256sum -- * | tee SHA256SUMS
+      - run: gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --verify-tag --generate-notes dist/*
+        env:
+          GH_TOKEN: ${{ github.token }}
+
+  install:
+    name: install on ${{ matrix.os }}
+    needs: publish
+    runs-on: ${{ matrix.os }}
+    strategy:
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    steps:
+      - uses: actions/checkout@v6
+      - if: runner.os != 'Windows'
+        run: sh site/install.sh && ~/.local/bin/cavalry simulate
+      - if: runner.os == 'Windows'
+        shell: powershell
+        run: |
+          Get-Content -Raw site/install.ps1 | Invoke-Expression
+          cavalry simulate

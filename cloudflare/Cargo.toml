@@ -1,0 +1,26 @@
+# Written by Thomas Conway
+# The relay at relay.cavalry.run. It has its own workspace, because it only
+# builds for WebAssembly.
+[workspace]
+
+[package]
+name = "cavalry-relay"
+version = "1.0.0"
+edition = "2024"
+license = "MIT"
+publish = false
+description = "A Cavalry relay that runs on Cloudflare"
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+cavalry = { path = "..", default-features = false }
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+worker = "0.9"
+
+[profile.release]
+lto = true
+codegen-units = 1
+opt-level = "s"

@@ -1,0 +1,91 @@
+# Written by Thomas Conway
+[package]
+name = "cavalry"
+version = "1.0.0"
+edition = "2024"
+rust-version = "1.88"
+authors = ["Thomas Conway"]
+license = "MIT"
+description = "Peer-to-peer AI incident response. When one machine is under attack, a swarm of local security LLMs helps defend it."
+homepage = "https://cavalry.run"
+repository = "https://github.com/ThomasConway01/cavalry"
+readme = "README.md"
+keywords = ["incident-response", "security", "ollama", "swarm", "waf"]
+categories = ["command-line-utilities", "network-programming"]
+publish = false
+
+[features]
+default = ["cli"]
+# Everything except the logic of a relay, which also runs without an operating system.
+cli = [
+    "dep:aho-corasick",
+    "dep:clap",
+    "dep:console",
+    "dep:filedescriptor",
+    "dep:futures-util",
+    "dep:memchr",
+    "dep:reqwest",
+    "dep:rustix",
+    "dep:rustls",
+    "dep:rustls-platform-verifier",
+    "dep:sysinfo",
+    "dep:tokio",
+    "dep:tokio-rustls",
+    "dep:tokio-tungstenite",
+    "dep:toml",
+]
+
+[[bin]]
+name = "cavalry"
+path = "src/main.rs"
+required-features = ["cli"]
+
+[dependencies]
+anyhow = "1.0"
+chrono = { version = "0.4", default-features = false, features = ["clock"] }
+data-encoding = "2.11"
+ipnet = { version = "2.12", features = ["serde"] }
+regex = "1.13"
+ring = "0.17"
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+
+aho-corasick = { version = "1.1", optional = true }
+clap = { version = "4.6", optional = true, features = ["derive", "env", "wrap_help"] }
+console = { version = "0.16", optional = true }
+futures-util = { version = "0.3", optional = true, default-features = false, features = ["sink", "std"] }
+memchr = { version = "2.8", optional = true }
+reqwest = { version = "0.13", optional = true, default-features = false, features = ["json"] }
+rustls = { version = "0.23", optional = true, default-features = false, features = ["ring", "std", "tls12"] }
+rustls-platform-verifier = { version = "0.7", optional = true, default-features = false }
+sysinfo = { version = "0.38", optional = true, default-features = false, features = ["system"] }
+tokio = { version = "1.55", optional = true, features = ["fs", "io-util", "macros", "net", "process", "rt-multi-thread", "signal", "sync", "time"] }
+tokio-rustls = { version = "0.26", optional = true, default-features = false, features = ["ring", "tls12"] }
+tokio-tungstenite = { version = "0.30", optional = true, default-features = false, features = ["handshake"] }
+toml = { version = "1.2", optional = true }
+
+[target.'cfg(all(target_family = "wasm", target_os = "unknown"))'.dependencies]
+ring = { version = "0.17", features = ["wasm32_unknown_unknown_js"] }
+
+[target.'cfg(unix)'.dependencies]
+rustix = { version = "1.1", optional = true, features = ["fs", "process"] }
+
+[target.'cfg(windows)'.dependencies]
+filedescriptor = { version = "0.8", optional = true }
+
+[dev-dependencies]
+jsonschema = { version = "0.67", default-features = false }
+tempfile = "3.27"
+
+[profile.release]
+opt-level = 3
+lto = "fat"
+codegen-units = 1
+strip = true
+# Panics stay unwinding on purpose: one bad connection must never take the relay down.
+
+[profile.dev]
+debug = "line-tables-only"
+
+[profile.dev.package."*"]
+opt-level = 1

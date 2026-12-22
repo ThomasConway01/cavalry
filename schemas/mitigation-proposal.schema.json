@@ -1,0 +1,186 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://cavalry.run/schemas/mitigation-proposal.schema.json",
+  "title": "MitigationProposal",
+  "description": "The only message a helper can send back to an attacked node. It is data: there is no field for a command, script or config snippet, and the attacked node renders every rule from its own templates.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema", "incident_id", "task_id", "role", "engine", "summary", "elapsed_ms"],
+  "properties": {
+    "schema": { "const": "cavalry/proposal/v1" },
+    "incident_id": { "type": "string", "pattern": "^cav-[0-9]{8}-[0-9a-f]{6}$" },
+    "task_id": { "type": "string", "pattern": "^[A-Za-z0-9-]{4,40}$" },
+    "role": { "enum": ["attack-analyst", "mitigation-drafter", "ioc-extractor", "fp-verifier"] },
+    "engine": {
+      "oneOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["kind"],
+          "properties": { "kind": { "const": "rules" } }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["kind", "model"],
+          "properties": {
+            "kind": { "const": "ollama" },
+            "model": { "type": "string", "pattern": "^[A-Za-z0-9/:._-]{1,160}$" }
+          }
+        }
+      ]
+    },
+    "summary": { "$ref": "#/$defs/prose", "maxLength": 600 },
+    "elapsed_ms": { "type": "integer", "minimum": 0 },
+    "indicators": { "type": "array", "maxItems": 64, "items": { "$ref": "#/$defs/indicator" } },
+    "attacks": { "type": "array", "maxItems": 64, "items": { "$ref": "#/$defs/attack" } },
+    "actions": {
+      "type": "array",
+      "maxItems": 64,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["action", "reason"],
+        "properties": {
+          "action": { "$ref": "#/$defs/action" },
+          "reason": { "$ref": "#/$defs/reason" }
+        }
+      }
+    },
+    "reviews": { "type": "array", "maxItems": 64, "items": { "$ref": "#/$defs/review" } }
+  },
+  "$comment": "Each section belongs to exactly one role.",
+  "allOf": [
+    { "if": { "required": ["indicators"] }, "then": { "properties": { "role": { "const": "ioc-extractor" } } } },
+    { "if": { "required": ["attacks"] }, "then": { "properties": { "role": { "const": "attack-analyst" } } } },
+    { "if": { "required": ["actions"] }, "then": { "properties": { "role": { "const": "mitigation-drafter" } } } },
+    { "if": { "required": ["reviews"] }, "then": { "properties": { "role": { "const": "fp-verifier" } } } }
+  ],
+  "$defs": {
+    "prose": {
+      "description": "Text for people. Control characters, terminal escapes and invisible or direction-changing characters are not allowed.",
+      "type": "string",
+      "pattern": "^[^\\u0000-\\u0009\\u000B-\\u001F\\u007F-\\u009F\\u00AD\\u061C\\u200B-\\u200F\\u2028-\\u202E\\u2060-\\u206F\\uFEFF]*$"
+    },
+    "reason": { "$ref": "#/$defs/prose", "maxLength": 400 },
+    "path": {
+      "type": "string",
+      "maxLength": 200,
+      "pattern": "^/(?!/)(?!.*\\.\\.)[A-Za-z0-9/_.~@:+,=!-]*$"
+    },
+    "userAgent": { "type": "string", "pattern": "^[A-Za-z0-9 _./:+()-]{3,80}$" },
+    "attackClass": {
+      "enum": [
+        "sql_injection", "xss", "path_traversal", "command_injection", "credential_stuffing",
+        "brute_force", "sensitive_file_probe", "scanner", "flood", "prompt_injection"
+      ]
+    },
+    "blockableClass": {
+      "description": "Classes with a request signature. The pattern itself never travels over the network.",
+      "enum": ["sql_injection", "xss", "path_traversal", "command_injection", "sensitive_file_probe"]
+    },
+    "ip": { "type": "string", "pattern": "^[0-9a-fA-F:.]{3,45}$" },
+    "network": {
+      "description": "One address or a small network. IPv4 blocks wider than /24 and IPv6 blocks wider than /48 are refused.",
+      "type": "string",
+      "pattern": "^([0-9.]{7,15}/(2[4-9]|3[0-2])|[0-9a-fA-F:.]{2,45}/(4[89]|[5-9][0-9]|1[01][0-9]|12[0-8]))$"
+    },
+    "indicator": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "value", "reason"],
+      "properties": {
+        "kind": { "enum": ["ip", "user_agent", "endpoint", "signature"] },
+        "value": { "type": "string" },
+        "reason": { "$ref": "#/$defs/reason" }
+      },
+      "oneOf": [
+        { "properties": { "kind": { "const": "ip" }, "value": { "$ref": "#/$defs/ip" } } },
+        { "properties": { "kind": { "const": "user_agent" }, "value": { "$ref": "#/$defs/userAgent" } } },
+        { "properties": { "kind": { "const": "endpoint" }, "value": { "$ref": "#/$defs/path" } } },
+        { "properties": { "kind": { "const": "signature" }, "value": { "$ref": "#/$defs/blockableClass" } } }
+      ]
+    },
+    "attack": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["class", "explanation", "confidence"],
+      "properties": {
+        "class": { "$ref": "#/$defs/attackClass" },
+        "technique": { "description": "MITRE ATT&CK technique", "type": "string", "pattern": "^T[0-9]{4}(\\.[0-9]{3})?$" },
+        "cwe": { "type": "string", "pattern": "^CWE-[0-9]{1,5}$" },
+        "explanation": { "$ref": "#/$defs/prose", "maxLength": 1200 },
+        "confidence": { "type": "number", "minimum": 0, "maximum": 1 }
+      }
+    },
+    "action": {
+      "description": "A typed intent. The attacked node turns it into nginx, Cloudflare or firewall rules by itself.",
+      "oneOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["kind", "target"],
+          "properties": { "kind": { "const": "block_ip" }, "target": { "$ref": "#/$defs/network" } }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["kind", "path", "per_minute", "burst"],
+          "properties": {
+            "kind": { "const": "rate_limit" },
+            "path": { "$ref": "#/$defs/path" },
+            "per_minute": { "type": "integer", "minimum": 1, "maximum": 6000 },
+            "burst": { "type": "integer", "minimum": 0, "maximum": 6000 }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["kind", "class"],
+          "properties": {
+            "kind": { "const": "block_signature" },
+            "class": { "$ref": "#/$defs/blockableClass" }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["kind", "contains"],
+          "properties": { "kind": { "const": "block_user_agent" }, "contains": { "$ref": "#/$defs/userAgent" } }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["kind", "path", "prefix"],
+          "properties": {
+            "kind": { "const": "block_path" },
+            "path": { "$ref": "#/$defs/path", "minLength": 2 },
+            "prefix": { "type": "boolean" }
+          }
+        },
+        {
+          "description": "Advice for a person. Never applied by the tool.",
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["kind", "cwe", "title", "guidance"],
+          "properties": {
+            "kind": { "const": "code_fix" },
+            "cwe": { "type": "string", "pattern": "^CWE-[0-9]{1,5}$" },
+            "title": { "$ref": "#/$defs/prose", "maxLength": 120 },
+            "guidance": { "$ref": "#/$defs/prose", "maxLength": 1200 }
+          }
+        }
+      ]
+    },
+    "review": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["action", "verdict", "reason"],
+      "properties": {
+        "action": { "description": "Key of the rule under review, such as block_ip:203.0.113.7/32", "$ref": "#/$defs/prose", "maxLength": 300 },
+        "verdict": { "enum": ["safe", "risky"] },
+        "reason": { "$ref": "#/$defs/reason" }
+      }
+    }
+  }
+}
