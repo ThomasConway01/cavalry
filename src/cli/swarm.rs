@@ -22,10 +22,10 @@ pub struct SwarmArgs {
     /// The secret of the swarm [default: the one of the last join]
     #[arg(long, env = "CAVALRY_SECRET", value_name = "SECRET", hide_env_values = true)]
     pub secret: Option<Secret>,
-    /// The name other people see [default: the name of this machine]
+    /// The name other people see [default: the name of this machine, or a neutral one in public]
     #[arg(long, value_name = "NAME")]
     pub name: Option<String>,
-    /// Ask the public swarm. Strangers can read the redacted log
+    /// Use the public swarm. Strangers can read your redacted logs
     #[arg(long)]
     pub public: bool,
 }
@@ -121,7 +121,9 @@ impl App {
             None => return Ok(None),
         };
         member.may_share = ui.confirm(question);
-        if !ui.is_interactive() {
+        if ui.is_interactive() {
+            ui.blank();
+        } else {
             let text = "Strangers can read what goes to the public swarm, so nothing is sent \
                         without `--public`";
             ui.mark(Mark::Open, text);

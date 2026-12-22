@@ -27,10 +27,11 @@ use crate::ui::{Mark, command};
 #[derive(clap::Args)]
 #[command(after_help = "Examples:
   cavalry relay                           for your own machines, at home or on Tailscale
-  cavalry relay --open                    a public relay for many swarms
+  cavalry relay --open                    for everyone, like relay.cavalry.run
   cavalry relay --background              keep running after you log out
 
-The relay hands out work and nothing else. It cannot read incidents or plans.")]
+The relay hands out work and nothing else. It cannot read what machines with a
+secret tell each other.")]
 pub struct Args {
     /// Where to listen [default: 0.0.0.0:7474, or the port in $PORT]
     #[arg(long, value_name = "ADDRESS")]
@@ -38,7 +39,7 @@ pub struct Args {
     /// Use this secret instead of the saved or a new one
     #[arg(long, env = "CAVALRY_SECRET", value_name = "SECRET", hide_env_values = true)]
     secret: Option<Secret>,
-    /// Serve any swarm. Swarms cannot see each other
+    /// Let everyone in. Swarms with a secret stay apart from each other and the rest
     #[arg(long, conflicts_with_all = ["secret", "authorized_keys"])]
     open: bool,
     /// Admit only nodes whose key is in this file, one per line
@@ -88,7 +89,7 @@ pub async fn run(app: &App, args: Args) -> Result<()> {
     let who = match &admission {
         Admission::Swarm(_) => "machines that know the swarm secret".to_owned(),
         Admission::Keys(keys) => count(keys.len(), "listed key", "listed keys"),
-        Admission::Open => "any swarm, each one separate from the others".to_owned(),
+        Admission::Open => "everyone, and swarms with a secret stay private".to_owned(),
     };
     let (events, mut inbox) = unbounded_channel();
     let keys = Keyring::load_or_create(&app.home.relay_identity(), None)?;

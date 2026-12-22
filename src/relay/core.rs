@@ -26,6 +26,8 @@ const TASK_LIMIT: Millis = 300_000;
 const INCIDENT_LIMIT: Millis = 30 * 60_000;
 /// More copies of a role than this add little.
 const MAX_COPIES: usize = 3;
+/// The attacked node sends its rules right after the first draft arrives.
+const RULES_LIMIT: Millis = 2_000;
 const SOS_PER_TEN_MINUTES: usize = 6;
 /// How much of all incidents together is kept in memory.
 const MAX_HELD: usize = 32 << 20;
@@ -126,6 +128,8 @@ struct Incident {
     rules: Option<Signed>,
     tasks: Vec<Task>,
     opened: Millis,
+    /// When the first draft of the rules arrived.
+    first_draft: Option<Millis>,
 }
 
 struct Task {
@@ -202,7 +206,7 @@ impl Core {
         let mut out = Vec::new();
         self.nodes.remove(&connection);
         if let Some(task) = self.busy.remove(&connection) {
-            self.finish(&task, TaskState::Failed("it disconnected".into()), &mut out);
+            self.finish(&task, TaskState::Failed("it disconnected".into()), now, &mut out);
         }
         let owned: Vec<IncidentId> =
             self.incidents.iter().filter(|i| i.owner == connection).map(|i| i.id.clone()).collect();
@@ -260,10 +264,10 @@ impl Core {
                                 ToNode::Proposal { incident_id, task_id, proposal },
                             ));
                         }
-                        self.finish(&task_id, TaskState::Done, &mut out);
+                        self.finish(&task_id, TaskState::Done, now, &mut out);
                     } else {
                         let reason = "its answer was not signed by it".into();
-                        self.finish(&task_id, TaskState::Failed(reason), &mut out);
+                        self.finish(&task_id, TaskState::Failed(reason), now, &mut out);
                     }
                 }
             }
@@ -275,7 +279,7 @@ impl Core {
                     } else {
                         "it gave up".into()
                     };
-                    self.finish(&task_id, TaskState::Failed(reason), &mut out);
+                    self.finish(&task_id, TaskState::Failed(reason), now, &mut out);
                 }
             }
         }
@@ -301,11 +305,11 @@ impl Core {
         for (connection, task_id, state) in late {
             if state == Progress::Sent {
                 // Probably gone. It counts as busy until it speaks again.
-                self.finish(&task_id, TaskState::Failed("it did not react".into()), &mut out);
+                self.finish(&task_id, TaskState::Failed("it did not react".into()), now, &mut out);
                 continue;
             }
             self.busy.remove(&connection);
-            self.finish(&task_id, TaskState::Failed("it took too long".into()), &mut out);
+            self.finish(&task_id, TaskState::Failed("it took too long".into()), now, &mut out);
             out.push((connection, ToNode::Cancel { task_id }));
         }
         let old: Vec<(ConnectionId, IncidentId)> = self
@@ -365,6 +369,7 @@ impl Core {
             rules: None,
             tasks: Vec::new(),
             opened: now,
+            first_draft: None,
         });
         Ok(self.helpers(node.room, owner))
     }
@@ -407,13 +412,16 @@ impl Core {
     }
 
     /// Ends a task. An answer is welcome even when nobody expected it anymore.
-    fn finish(&mut self, task_id: &str, state: TaskState, out: &mut Outbox) {
+    fn finish(&mut self, task_id: &str, state: TaskState, now: Millis, out: &mut Outbox) {
         for incident in &mut self.incidents {
             let Some(index) = incident.tasks.iter().position(|t| t.id == task_id) else { continue };
             let is_done = state == TaskState::Done;
             if is_done || incident.tasks[index].is_open() {
                 incident.tasks[index].state =
                     if is_done { Progress::Done } else { Progress::Failed };
+                if is_done && incident.tasks[index].role == Role::MitigationDrafter {
+                    incident.first_draft.get_or_insert(now);
+                }
                 out.push(incident.report(&incident.tasks[index], state.clone()));
             }
         }
@@ -423,9 +431,9 @@ impl Core {
     fn schedule(&mut self, now: Millis) -> Outbox {
         let mut out = Vec::new();
         for index in 0..self.incidents.len() {
-            self.make_room_for_the_check(index, &mut out);
+            self.make_room_for_the_check(index, now, &mut out);
             let mut idle = self.idle_helpers(&self.incidents[index]);
-            for (role, connection) in self.plan(&self.incidents[index], &mut idle) {
+            for (role, connection) in self.plan(&self.incidents[index], &mut idle, now) {
                 self.assign(index, role, connection, now, &mut out);
             }
         }
@@ -434,7 +442,7 @@ impl Core {
 
     /// Everyone waits for the false positive check, so when no suitable helper
     /// is idle it may interrupt a second opinion.
-    fn make_room_for_the_check(&mut self, index: usize, out: &mut Outbox) {
+    fn make_room_for_the_check(&mut self, index: usize, now: Millis, out: &mut Outbox) {
         let incident = &self.incidents[index];
         if !incident.wants(Role::FpVerifier) || incident.copies(Role::FpVerifier) > 0 {
             return;
@@ -449,7 +457,7 @@ impl Core {
         });
         if let Some((connection, task_id)) = spare.map(|t| (t.connection, t.id.clone())) {
             self.busy.remove(&connection);
-            self.finish(&task_id, TaskState::Moved, out);
+            self.finish(&task_id, TaskState::Moved, now, out);
             out.push((connection, ToNode::Cancel { task_id }));
         }
     }
@@ -477,7 +485,12 @@ impl Core {
     /// Matches roles with helpers. Every role that nobody has done yet comes
     /// first. Whoever is left repeats a role, because two independent answers
     /// are what makes a rule trustworthy.
-    fn plan(&self, incident: &Incident, idle: &mut Vec<ConnectionId>) -> Vec<(Role, ConnectionId)> {
+    fn plan(
+        &self,
+        incident: &Incident,
+        idle: &mut Vec<ConnectionId>,
+        now: Millis,
+    ) -> Vec<(Role, ConnectionId)> {
         let able = |role: Role, id: ConnectionId| !incident.has_failed(role, id);
         let mut plan = Vec::new();
         let mut open: Vec<Role> = URGENCY
@@ -504,14 +517,18 @@ impl Core {
         if incident.is_answered() && incident.judges() >= 2 {
             return plan;
         }
+        let mut fresh = idle.iter().filter(|id| !incident.drafted(**id)).count();
         for connection in std::mem::take(idle) {
             let planned = |role| plan.iter().filter(|(r, _)| *r == role).count();
+            // Rules on their way need someone to check them who has not drafted any.
+            let may_draft = fresh > 1 || !incident.expects_rules(now);
             // A check by someone who did not draft the rules is worth the most.
             let is_checked = incident.has_independent_check() || planned(Role::FpVerifier) > 0;
             let useful = Role::ALL
                 .into_iter()
                 .filter(|role| incident.wants(*role) && !incident.has_tried(*role, connection))
                 .filter(|role| *role != Role::FpVerifier || !incident.drafted(connection))
+                .filter(|role| *role != Role::MitigationDrafter || may_draft)
                 .map(|role| (incident.copies(role) + planned(role), role))
                 .filter(|(copies, _)| *copies < MAX_COPIES)
                 .min_by_key(|(copies, role)| {
@@ -519,6 +536,7 @@ impl Core {
                     (!is_missing_check, *copies, std::cmp::Reverse(role.weight()))
                 });
             if let Some((_, role)) = useful {
+                fresh -= usize::from(role == Role::MitigationDrafter);
                 plan.push((role, connection));
             }
         }
@@ -571,6 +589,12 @@ impl Incident {
     /// The false positive check needs rules to look at.
     fn wants(&self, role: Role) -> bool {
         role != Role::FpVerifier || self.rules.is_some()
+    }
+
+    /// True between the first draft and the rules that are made from it.
+    fn expects_rules(&self, now: Millis) -> bool {
+        let is_recent = |draft: Millis| now.saturating_sub(draft) < RULES_LIMIT;
+        self.rules.is_none() && self.first_draft.is_some_and(is_recent)
     }
 
     fn copies(&self, role: Role) -> usize {
@@ -772,6 +796,33 @@ mod tests {
         assert_eq!(assigned(&w.answer(3)), [(3, Role::AttackAnalyst)], "a second opinion instead");
         w.send_rules(1, &id);
         assert_eq!(assigned(&w.answer(2)), [(2, Role::FpVerifier)]);
+    }
+
+    #[test]
+    fn someone_waits_for_the_rules_instead_of_drafting_too() {
+        let mut w = World::new();
+        w.add(1, None);
+        w.add(2, Some(24));
+        w.add(3, Some(8));
+        let (id, _) = w.sos(1);
+        assert_eq!(assigned(&w.answer(3)), [(3, Role::IocExtractor)]);
+        assert_eq!(assigned(&w.answer(2)), [(2, Role::IocExtractor)]);
+        assert!(assigned(&w.answer(2)).is_empty(), "the rules can arrive any moment");
+        assert_eq!(assigned(&w.send_rules(1, &id)), [(2, Role::FpVerifier)]);
+    }
+
+    #[test]
+    fn nobody_waits_long_for_rules_that_never_come() {
+        let mut w = World::new();
+        w.add(1, None);
+        w.add(2, Some(24));
+        w.add(3, Some(8));
+        w.sos(1);
+        w.answer(3);
+        w.answer(2);
+        assert!(assigned(&w.answer(2)).is_empty());
+        w.now = RULES_LIMIT;
+        assert_eq!(assigned(&w.core.tick(w.now)), [(2, Role::MitigationDrafter)]);
     }
 
     #[test]
