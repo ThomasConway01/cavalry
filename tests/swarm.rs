@@ -108,7 +108,7 @@ async fn defend(member: &Member, log: &str, trigger: Trigger) -> Response {
 /// Reads one page from the relay, the way a browser does.
 async fn browse(address: &Address, path: &str) -> String {
     let mut stream = TcpStream::connect((&*address.host, address.port)).await.unwrap();
-    let request = format!("GET {path} HTTP/1.1\r\nHost: relay\r\n\r\n");
+    let request = format!("GET {path} HTTP/1.1\r\nHost: relay\r\nConnection: close\r\n\r\n");
     stream.write_all(request.as_bytes()).await.unwrap();
     let mut answer = String::new();
     stream.read_to_string(&mut answer).await.unwrap();
@@ -300,6 +300,52 @@ async fn defended_attacks_are_counted() {
     let page = browse(&address, "/stats").await;
     assert_eq!(report.plan.findings[0].class.family(), Family::Credential);
     assert!(page.contains(r#""credential":1"#), "{page}");
+}
+
+/// Runs against an open relay that is already there, such as the one in
+/// `cloudflare/` with `wrangler dev`:
+/// `CAVALRY_TEST_RELAY=127.0.0.1:8787 cargo test --test swarm -- --ignored`
+#[tokio::test]
+#[ignore = "needs a relay in CAVALRY_TEST_RELAY"]
+async fn a_relay_that_sleeps_keeps_its_swarm() {
+    let address: Address = std::env::var("CAVALRY_TEST_RELAY").unwrap().parse().unwrap();
+    let total = async || {
+        let page = browse(&address, "/stats").await;
+        let body = page.split("\r\n\r\n").nth(1).unwrap().lines().find(|l| l.starts_with('{'));
+        let report: serde_json::Value = serde_json::from_str(body.expect(&page)).unwrap();
+        report["total"].as_u64().unwrap()
+    };
+    let before = total().await;
+    let mut helpers = Vec::new();
+    for name in ["gpu-box", "mac-studio"] {
+        let (task, mut events) = helper(&address, name, keys(None));
+        connected(&mut events).await;
+        helpers.push((task, events));
+    }
+    for round in 1..=2 {
+        let mut node = member(&address, "web-01", keys(None));
+        node.may_share = true;
+        let response = defend(&node, &attack_log(60), Trigger::Watch).await;
+        assert!(response.problem.is_none(), "{:?}", response.problem);
+        assert_eq!(response.report.helpers.len(), 2, "round {round}");
+        assert!(!response.report.plan.agreed().is_empty());
+        let counted = async {
+            while total().await != before + round {
+                tokio::time::sleep(Duration::from_secs(1)).await;
+            }
+        };
+        timeout(Duration::from_secs(15), counted).await.expect("the attack is counted");
+        // Longer than it takes a Durable Object to fall asleep, and than the time
+        // between two pings.
+        if round == 1 {
+            tokio::time::sleep(Duration::from_secs(25)).await;
+        }
+    }
+    for (_, mut events) in helpers {
+        while let Ok(event) = events.try_recv() {
+            assert!(!matches!(event, Event::Lost { .. }), "the connection survives");
+        }
+    }
 }
 
 #[tokio::test]

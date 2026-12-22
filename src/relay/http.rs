@@ -88,9 +88,9 @@ pub async fn answer<S: AsyncWrite + Unpin>(
     request: &Request,
     page: &Page,
 ) -> Result<()> {
+    let (code, reason) = page.status;
     let mut head = format!(
-        "HTTP/1.1 {}\r\nContent-Type: {}\r\nContent-Length: {}\r\nConnection: close\r\n",
-        page.status,
+        "HTTP/1.1 {code} {reason}\r\nContent-Type: {}\r\nContent-Length: {}\r\nConnection: close\r\n",
         page.kind,
         page.body.len()
     );

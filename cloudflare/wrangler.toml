@@ -1,0 +1,28 @@
+# Written by Thomas Conway
+# Try it with `npx wrangler dev`, and put it online with `npx wrangler deploy`.
+# To run your own, change the name of the host below.
+name = "cavalry-relay"
+main = "build/index.js"
+compatibility_date = "2026-12-01"
+workers_dev = false
+preview_urls = false
+
+[build]
+command = "worker-build --release"
+watch_dir = ["src", "../src"]
+
+[[routes]]
+pattern = "relay.cavalry.run"
+custom_domain = true
+
+[[durable_objects.bindings]]
+name = "RELAY"
+class_name = "Relay"
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["Relay"]
+
+# Cloudflare would write down who connects.
+[observability]
+enabled = false

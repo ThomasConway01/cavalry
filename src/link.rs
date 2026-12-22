@@ -309,7 +309,8 @@ impl Link {
                 "The relay speaks another version, update Cavalry on both sides".into(),
             ));
         }
-        if let Some(known) = known {
+        // With TLS, the certificate already says that this is the right relay.
+        if let Some(known) = known.filter(|_| !address.tls) {
             known.check(address, relay).map_err(OpenError::Denied)?;
         }
         let node_nonce = random_hex::<16>().map_err(OpenError::Denied)?;

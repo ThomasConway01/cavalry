@@ -191,7 +191,7 @@ impl Shared {
             return timeout(SEND_LIMIT, http::answer(&mut stream, &request, &page)).await?;
         };
         let Some((line, mut queue)) = self.open(request.client(address))? else {
-            let page = Page::error("429 Too Many Requests");
+            let page = Page::error((429, "Too Many Requests"));
             return timeout(SEND_LIMIT, http::answer(&mut stream, &request, &page)).await?;
         };
         stream.write_all(http::accept(key).as_bytes()).await?;
