@@ -73,7 +73,7 @@ A shop is hit by credential stuffing, SQL injection and path traversal, and thre
 
 ## Quickstart
 
-**Help others.** This picks the best model for your GPU, downloads it with [Ollama](https://ollama.com), and joins the public swarm. You get a notification when your machine helps someone. With `--background` it keeps running after you close the terminal.
+**Help others.** This picks the best model for your GPU, downloads it with [Ollama](https://ollama.com), which [only runs while there is work](docs/running.md#ollama-only-when-it-is-needed), and joins the public swarm. You get a notification when your machine helps someone. With `--background` it keeps running after you close the terminal.
 
 ```bash
 cavalry join

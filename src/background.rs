@@ -92,8 +92,7 @@ pub fn is_detached() -> bool {
 /// The name of the record of this process, unless it runs in a terminal. The
 /// service of auto mode is started by the system, which sets no marker.
 fn own_name() -> Option<String> {
-    let is_service = || std::env::args().skip(1).take(2).eq(crate::service::ARGS);
-    std::env::var(MARKER).ok().or_else(|| is_service().then(|| "auto".to_owned()))
+    std::env::var(MARKER).ok().or_else(|| crate::service::is_this().then(|| "auto".to_owned()))
 }
 
 fn record_path(home: &Home, name: &str) -> PathBuf {
@@ -336,6 +335,10 @@ pub fn stop(home: &Home, record: &Record) -> Result<()> {
         process.is_some_and(|p| p.kill_with(signal).unwrap_or_else(|| p.kill()))
     };
     let is_gone = || start_time(record.pid) != Some(record.started);
+    // On Windows it gets no chance to stop the Ollama that it started.
+    if cfg!(windows) && !is_gone() {
+        crate::on_demand::kill_children(record.pid);
+    }
     for attempt in [Signal::Term, Signal::Kill] {
         if !signal(attempt) && !is_gone() {
             bail!("could not stop process {}, it may belong to another user", record.pid);

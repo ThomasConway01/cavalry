@@ -49,6 +49,8 @@ pub mod notify;
 #[cfg(feature = "cli")]
 pub mod ollama;
 #[cfg(feature = "cli")]
+pub mod on_demand;
+#[cfg(feature = "cli")]
 pub mod process;
 #[cfg(feature = "cli")]
 pub mod prompt;

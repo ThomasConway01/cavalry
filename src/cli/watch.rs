@@ -236,7 +236,7 @@ pub async fn run(app: &App, args: Args) -> Result<()> {
             },
             () = updates.wait() => {
                 let secret = member.as_ref().and_then(|m| m.keys.secret());
-                updates.restart(attacks.is_quiet(), secret);
+                updates.restart(attacks.is_quiet(), secret).await;
             }
             () = super::shutdown() => return Ok(()),
         }

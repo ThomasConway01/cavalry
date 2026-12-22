@@ -133,7 +133,7 @@ pub async fn run(app: &App, args: Args) -> Result<()> {
         tokio::select! {
             () = &mut serving => return Ok(()),
             Some(event) = inbox.recv() => show(app, event),
-            () = updates.wait() => updates.restart(is_quiet(), secret.as_ref()),
+            () = updates.wait() => updates.restart(is_quiet(), secret.as_ref()).await,
             () = super::shutdown() => {
                 ui.blank();
                 return Ok(());

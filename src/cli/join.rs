@@ -159,7 +159,7 @@ async fn help(
                 watch::show(app, event, true).await?;
             }
             () = updates.wait() => {
-                updates.restart(jobs.is_quiet() && attacks.is_quiet(), secret.as_ref());
+                updates.restart(jobs.is_quiet() && attacks.is_quiet(), secret.as_ref()).await;
             }
             () = super::shutdown() => {
                 app.ui.blank();

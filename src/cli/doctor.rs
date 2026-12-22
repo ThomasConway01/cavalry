@@ -114,6 +114,12 @@ pub async fn run(app: &App, args: Args) -> Result<()> {
             };
             ui.row("Ollama", format!("{version} at {}, {state}", ollama.url()));
         }
+        Err(_) if ollama.is_on_demand() => {
+            ui.row(
+                "Ollama",
+                "not running. Cavalry starts it when there is work, and stops it after",
+            );
+        }
         Err(error) => {
             ui.row("Ollama", format!("not running at {}", ollama.url()));
             if let Some(failure) = error.downcast_ref::<Failure>() {

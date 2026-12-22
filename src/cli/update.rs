@@ -119,11 +119,12 @@ impl<'a> Updates<'a> {
     }
 
     /// Continues as the new version, but not while someone is under attack.
-    pub fn restart(&mut self, is_quiet: bool, secret: Option<&Secret>) {
+    pub async fn restart(&mut self, is_quiet: bool, secret: Option<&Secret>) {
         if !is_quiet {
             return;
         }
         let Some(program) = self.ready.take() else { return };
+        crate::on_demand::stop().await;
         let Err(error) = background::restart(&self.app.home, &program, secret);
         let text = format!("The new version starts next time, {error:#}");
         self.app.ui.event("failed", json!({ "error": text }), Mark::Caution, &text);

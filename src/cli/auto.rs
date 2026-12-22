@@ -544,7 +544,7 @@ async fn serve(app: &App) -> Result<()> {
                 guard.report(lifted.map(|_| ()));
             }
             () = updates.wait() => {
-                updates.restart(jobs.is_quiet() && attacks.is_quiet(), secret.as_ref());
+                updates.restart(jobs.is_quiet() && attacks.is_quiet(), secret.as_ref()).await;
             }
             () = super::shutdown() => return Ok(()),
         }

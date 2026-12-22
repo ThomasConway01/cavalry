@@ -95,6 +95,15 @@ launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/run.cavalry.plist
 
 On Windows, press Win and R, open `shell:startup`, and put a shortcut to `cavalry join --background` there.
 
+## Ollama only when it is needed
+
+Ollama has to be installed, but it does not have to run. When there is work for a model, Cavalry starts it in the background. Three minutes after the last answer it stops it again, and the memory of your GPU is free.
+
+- To get there, quit the Ollama app and turn off that it starts with your computer. Cavalry never stops an Ollama that it did not start.
+- Your models stay where they are, and nothing is downloaded twice.
+- An Ollama on another machine, named in `OLLAMA_HOST`, has to run by itself.
+- Auto mode does not start Ollama. It has all rights on your machine, and Ollama is a program in your own folder. It uses Ollama while it runs, and the built-in rules otherwise.
+
 ## Auto mode
 
 `cavalry auto --on` sets up a service that starts with the machine. It uses systemd or launchd, and needs root. `cavalry auto` shows whether it is on, and `cavalry auto --off` stops it and takes back every rule. It does this without asking:

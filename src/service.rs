@@ -45,6 +45,11 @@ pub fn program() -> &'static Path {
     Path::new(place::PROGRAM)
 }
 
+/// True in the process that the system started for auto mode.
+pub fn is_this() -> bool {
+    std::env::args().skip(1).take(2).eq(ARGS)
+}
+
 /// Everybody on the machine can see this, also without any rights.
 pub fn is_installed() -> bool {
     Path::new(place::DEFINITION).exists()

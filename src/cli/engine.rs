@@ -93,7 +93,11 @@ pub async fn prepare(app: &App, args: &EngineArgs) -> Result<Prepared> {
     let (name, choice) = choose(app, args, budget, &ollama).await?;
     ui.row("Model", &name);
     let mut choice = choice.inspect(|choice| show_memory(app, choice, budget));
-    ollama.version().await?;
+    let runs = ollama.version().await.is_ok();
+    let _in_use = ollama.wake().await?;
+    if !runs {
+        ui.row("Ollama", "starts when there is work, and stops after it");
+    }
 
     if ollama.find(&name).await?.is_none() {
         if let Some(choice) = &choice {

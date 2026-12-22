@@ -31,7 +31,7 @@ Tests that need something special are ignored by default. The comment on each on
 | `src/redact.rs`, `src/bundle.rs` | takes out secrets, builds the incident |
 | `src/protocol.rs`, `src/crypto.rs`, `src/link.rs` | messages, signatures and encryption, the connection |
 | `src/relay/` | `core.rs` hands out work, `hub.rs` is a relay without a network, `server.rs` and [`cloudflare/`](cloudflare) are thin layers around it |
-| `src/helper.rs`, `src/engine/`, `src/prompt.rs`, `src/ollama.rs` | the helping side: a model or the built-in rules |
+| `src/helper.rs`, `src/engine/`, `src/prompt.rs`, `src/ollama.rs`, `src/on_demand.rs` | the helping side: a model or the built-in rules |
 | `src/rescue.rs`, `src/consensus.rs`, `src/safety.rs` | the attacked side: collects answers, judges them, keeps the last word |
 | `src/action.rs`, `src/render/`, `src/apply.rs` | what a rule can be, its text for each firewall, putting it in place and back |
 | `src/hardware.rs`, `src/models.rs`, `models.json` | what this machine can run |

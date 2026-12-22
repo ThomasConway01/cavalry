@@ -111,7 +111,11 @@ pub fn main() -> ExitCode {
         None => Ui::new(cli.json),
     };
     let runtime = tokio::runtime::Runtime::new().expect("the system can start threads");
-    let result = runtime.block_on(run(cli.command, ui.clone()));
+    let result = runtime.block_on(async {
+        let result = run(cli.command, ui.clone()).await;
+        crate::on_demand::stop().await;
+        result
+    });
     // A read from standard input may still be waiting. It must not hold up the exit.
     runtime.shutdown_timeout(Duration::from_millis(100));
     match result {
