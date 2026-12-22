@@ -1,24 +1,25 @@
+<!-- Written by Thomas Conway -->
+<a href="https://cavalry.run"><img src="docs/art/hero.gif" alt="Pixel art hills at night. A machine on the tallest peak is attacked, beacons light up on the other hills, riders come to help, and a shield stops the attack. The headline says: Nobody gets attacked alone." width="100%"></a>
+
 # Cavalry
 
 **When one machine is under attack, a swarm of local AI models helps defend it.**
 
 Cavalry is an open source command line tool for incident response. It notices an attack in your server logs, takes out every secret it finds, and calls other people's machines for help. Each of them studies the attack with a security model on its own GPU. You get back rules for nginx, Cloudflare or your firewall that at least two of them agree on, tested against your own traffic. Nothing changes until you say yes.
 
-One file, written in Rust, for Linux, macOS and Windows. No account, and no AI service that reads your logs.
+One file, written in Rust. No account, and no AI service that reads your logs.
+
+<p>
+<a href="https://github.com/ThomasConway01/cavalry/releases/latest/download/cavalry-linux-x86_64.tar.gz"><img src="docs/art/get-linux.png" alt="Download for Linux" height="48"></a>&nbsp;
+<a href="https://github.com/ThomasConway01/cavalry/releases/latest/download/cavalry-macos-arm64.tar.gz"><img src="docs/art/get-macos.png" alt="Download for macOS" height="48"></a>&nbsp;
+<a href="https://github.com/ThomasConway01/cavalry/releases/latest/download/cavalry-windows-x86_64.zip"><img src="docs/art/get-windows.png" alt="Download for Windows" height="48"></a>
+</p>
+
+[Website](https://cavalry.run) · [Try it](#try-it) · [Quickstart](#quickstart) · [How it works](#how-it-works) · [Trust](#the-trust-boundary) · [Models](#models) · [All downloads](https://github.com/ThomasConway01/cavalry/releases/latest)
 
 ## Try it
 
-```bash
-# Written by Thomas Conway
-cargo install --locked --git https://github.com/ThomasConway01/cavalry
-cavalry simulate
-```
-
-`simulate` plays a whole attack on this one machine. A shop is hit by credential stuffing, SQL injection and path traversal, and three helpers answer over a real relay. It takes less than a second, needs no model, and changes nothing.
-
-![A simulated attack: three helpers agree on twelve rules that stop all 1,360 hostile requests and none of the 671 normal ones](docs/simulate.png)
-
-No Rust? On Linux and macOS:
+On Linux and macOS:
 
 ```bash
 # Written by Thomas Conway
@@ -32,7 +33,45 @@ On Windows, in PowerShell:
 irm https://cavalry.run/install.ps1 | iex
 ```
 
-Or take the file for your system from the [releases](https://github.com/ThomasConway01/cavalry/releases).
+Or build it yourself with Rust:
+
+```bash
+# Written by Thomas Conway
+cargo install --locked --git https://github.com/ThomasConway01/cavalry
+```
+
+Then play a whole attack on this one machine:
+
+```bash
+# Written by Thomas Conway
+cavalry simulate
+```
+
+A shop is hit by credential stuffing, SQL injection and path traversal, and three helpers answer over a real relay. It takes less than a second, needs no model, and changes nothing.
+
+<details>
+<summary><b>See what it prints</b></summary>
+<br>
+
+![A simulated attack: three helpers agree on twelve rules that stop all 1,360 hostile requests and none of the 671 normal ones](docs/simulate.png)
+
+</details>
+
+<details>
+<summary><b>Every download</b></summary>
+<br>
+
+| System | File |
+| --- | --- |
+| Linux, Intel and AMD | [cavalry-linux-x86_64.tar.gz](https://github.com/ThomasConway01/cavalry/releases/latest/download/cavalry-linux-x86_64.tar.gz) |
+| Linux, ARM | [cavalry-linux-arm64.tar.gz](https://github.com/ThomasConway01/cavalry/releases/latest/download/cavalry-linux-arm64.tar.gz) |
+| macOS, Apple silicon | [cavalry-macos-arm64.tar.gz](https://github.com/ThomasConway01/cavalry/releases/latest/download/cavalry-macos-arm64.tar.gz) |
+| macOS, Intel | [cavalry-macos-x86_64.tar.gz](https://github.com/ThomasConway01/cavalry/releases/latest/download/cavalry-macos-x86_64.tar.gz) |
+| Windows | [cavalry-windows-x86_64.zip](https://github.com/ThomasConway01/cavalry/releases/latest/download/cavalry-windows-x86_64.zip) |
+
+[SHA256SUMS](https://github.com/ThomasConway01/cavalry/releases/latest/download/SHA256SUMS) has the checksums. The install scripts compare them for you.
+
+</details>
 
 ## Quickstart
 
@@ -75,6 +114,10 @@ cavalry relay
 
 ## How it works
 
+<img src="docs/art/jobs.png" alt="A timeline of one incident with four jobs. The ioc-extractor and the attack-analyst start when the SOS is sent, the mitigation-drafter follows, the fp-verifier checks the rules last, and then you decide." width="100%">
+
+The relay cuts an incident into four jobs and hands them to whoever is free.
+
 | Role | What it does | Goes to |
 | --- | --- | --- |
 | `attack-analyst` | names the attack, with MITRE ATT&CK and CWE, and explains it | the biggest GPU |
@@ -82,9 +125,11 @@ cavalry relay
 | `fp-verifier` | looks for normal visitors that a rule would hit | someone who did not draft the rules |
 | `ioc-extractor` | lists addresses, user agents, paths and signatures | any helper |
 
-The relay hands these out, gives idle helpers second opinions, and replaces helpers that leave. The attacked machine then counts who agrees and replays every rule against its own log. A rule that would stop your visitors, your CDN or your own SSH session does not pass, whoever voted for it.
+The relay also gives idle helpers second opinions, and replaces helpers that leave. The attacked machine then counts who agrees and replays every rule against its own log. A rule that would stop your visitors, your CDN or your own SSH session does not pass, whoever voted for it.
 
 ## The trust boundary
+
+<img src="docs/art/redaction.gif" alt="The same five log lines, first as they are on your machine, then as the swarm sees them. An email, an API key, a cookie, a private address and a token are covered up." width="100%">
 
 - **Helpers cannot run anything.** They can only answer with a [typed proposal](schemas/mitigation-proposal.schema.json), such as `block_ip 203.0.113.7`. It has no field for a command, a config snippet or a pattern. Your machine writes the actual rules from its own templates.
 - **Secrets are removed first.** API keys, tokens, cookies, emails, card numbers, private addresses, names of your site and users, and the addresses of normal visitors are taken out, and you see a summary.
@@ -95,6 +140,8 @@ The relay hands these out, gives idle helpers second opinions, and replaces help
 What this does not cover is in [docs/security.md](docs/security.md).
 
 ## Models
+
+<img src="docs/art/models.png" alt="Five towers, one for each amount of memory. Under 8 GB runs gemma 4 e4b, 8 to 11 GB runs foundation-sec 8b, 12 to 15 GB runs gemma 4 12b, 16 to 23 GB runs gpt-oss 20b, and 24 GB and up runs gemma 4 26b." width="100%">
 
 Cavalry reads the GPU with `nvidia-smi`, the unified memory of Apple Silicon, or the RAM, and takes the best model that fits. `cavalry doctor` shows the choice, its size and its context before anything is downloaded.
 
@@ -124,3 +171,5 @@ An agent can start with [llms.txt](llms.txt) to use Cavalry and [AGENTS.md](AGEN
 ## License
 
 [MIT](LICENSE). Use it for anything, as long as you keep the credit to Thomas Conway.
+
+<a href="https://cavalry.run"><img src="docs/art/dawn.png" alt="Dawn over the same hills. Every beacon is lit, and three riders go home." width="100%"></a>

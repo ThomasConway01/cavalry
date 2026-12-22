@@ -40,12 +40,17 @@ fn links_lead_somewhere() {
             let file = match path.strip_prefix(github) {
                 Some(path) => Path::new(env!("CARGO_MANIFEST_DIR")).join(path),
                 None if path.contains("://") => continue,
+                // A link to a heading on the same page.
+                None if path.is_empty() => Path::new(env!("CARGO_MANIFEST_DIR")).join(page),
                 None => folder.join(path),
             };
             assert!(file.exists(), "{page} links to {target}");
             if !heading.is_empty() {
-                let headings = std::fs::read_to_string(&file).unwrap().to_lowercase();
-                assert!(headings.contains(&format!("# {heading}")), "{page} links to {target}");
+                let text = std::fs::read_to_string(&file).unwrap().to_lowercase();
+                let mut headings = text.lines().filter(|line| line.starts_with('#'));
+                let is_there = headings
+                    .any(|line| line.trim_start_matches('#').trim().replace(' ', "-") == heading);
+                assert!(is_there, "{page} links to {target}");
             }
         }
     }
