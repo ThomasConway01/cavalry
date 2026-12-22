@@ -13,6 +13,14 @@ pub enum Exit {
     NoHelp = 5,
 }
 
+impl Exit {
+    /// Reads the exit code of another Cavalry process.
+    pub fn from_code(code: Option<i32>) -> Self {
+        let all = [Exit::Usage, Exit::Ollama, Exit::Relay, Exit::NoHelp];
+        all.into_iter().find(|exit| Some(*exit as i32) == code).unwrap_or(Exit::General)
+    }
+}
+
 #[derive(Debug)]
 pub struct Failure {
     pub what: String,
@@ -25,8 +33,7 @@ pub fn fail(what: impl Into<String>) -> Failure {
 }
 
 impl Failure {
-    /// Adds a next step. A line that starts with `cavalry` or `ollama` is
-    /// shown as a command.
+    /// Adds a next step. Text between backticks is shown as a command.
     pub fn fix(mut self, step: impl Into<String>) -> Self {
         self.fixes.push(step.into());
         self

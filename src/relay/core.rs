@@ -2,7 +2,7 @@
 //! Decides who works on what. This part does no I/O: it takes events and
 //! returns messages to send, which makes every rule in here easy to test.
 
-use std::collections::{BTreeMap, HashMap, VecDeque};
+use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 
 use crate::action::check_prose;
 use crate::bundle::IncidentId;
@@ -82,13 +82,21 @@ enum Progress {
 
 impl Core {
     /// Admits a node, or says why not.
-    pub fn join(&mut self, connection: ConnectionId, node: Node, now: Millis) -> Result<Outbox, String> {
+    pub fn join(
+        &mut self,
+        connection: ConnectionId,
+        node: Node,
+        now: Millis,
+    ) -> Result<Outbox, String> {
         if self.nodes.values().filter(|n| n.room == node.room).count() >= MAX_PEERS_PER_ROOM {
             return Err("this swarm is full".into());
         }
         // A node that reconnects may have left a dead connection behind.
         let stale = self.nodes.iter().find(|(_, old)| {
-            old.id == node.id && old.room == node.room && old.helper.is_some() && node.helper.is_some()
+            old.id == node.id
+                && old.room == node.room
+                && old.helper.is_some()
+                && node.helper.is_some()
         });
         let mut out = Vec::new();
         if let Some(stale) = stale.map(|(id, _)| *id) {
@@ -121,7 +129,7 @@ impl Core {
         let mut out = Vec::new();
         self.nodes.remove(&connection);
         if let Some(task) = self.busy.remove(&connection) {
-            self.finish(&task, Progress::Failed, "it disconnected", &mut out);
+            self.finish(&task, TaskState::Failed("it disconnected".into()), &mut out);
         }
         let owned: Vec<IncidentId> =
             self.incidents.iter().filter(|i| i.owner == connection).map(|i| i.id.clone()).collect();
@@ -147,7 +155,8 @@ impl Core {
             }
             ToRelay::Rules { incident_id, rules } => {
                 let is_real = is_from(&rules, node.id, Purpose::Rules);
-                let incident = self.incidents.iter_mut().find(|i| i.owner == from && i.id == incident_id);
+                let incident =
+                    self.incidents.iter_mut().find(|i| i.owner == from && i.id == incident_id);
                 if let Some(incident) = incident.filter(|_| is_real) {
                     incident.rules = Some(rules);
                 }
@@ -167,19 +176,27 @@ impl Core {
                         if let Some((incident, _)) = self.find(&task_id) {
                             let incident_id = incident.id.clone();
                             let task_id = task_id.clone();
-                            out.push((incident.owner, ToNode::Proposal { incident_id, task_id, proposal }));
+                            out.push((
+                                incident.owner,
+                                ToNode::Proposal { incident_id, task_id, proposal },
+                            ));
                         }
-                        self.finish(&task_id, Progress::Done, "", &mut out);
+                        self.finish(&task_id, TaskState::Done, &mut out);
                     } else {
-                        self.finish(&task_id, Progress::Failed, "its answer was not signed by it", &mut out);
+                        let reason = "its answer was not signed by it".into();
+                        self.finish(&task_id, TaskState::Failed(reason), &mut out);
                     }
                 }
             }
             ToRelay::Failed { task_id, reason } => {
                 if self.busy.get(&from) == Some(&task_id) {
                     self.busy.remove(&from);
-                    let reason = if check_prose(&reason, 200).is_ok() { reason } else { "it gave up".into() };
-                    self.finish(&task_id, Progress::Failed, &reason, &mut out);
+                    let reason = if check_prose(&reason, 200).is_ok() {
+                        reason
+                    } else {
+                        "it gave up".into()
+                    };
+                    self.finish(&task_id, TaskState::Failed(reason), &mut out);
                 }
             }
         }
@@ -200,7 +217,7 @@ impl Core {
             .collect();
         for (connection, task_id) in late {
             self.busy.remove(&connection);
-            self.finish(&task_id, Progress::Failed, "it took too long", &mut out);
+            self.finish(&task_id, TaskState::Failed("it took too long".into()), &mut out);
             out.push((connection, ToNode::Cancel { task_id }));
         }
         let old: Vec<(ConnectionId, IncidentId)> = self
@@ -212,7 +229,8 @@ impl Core {
         for (owner, id) in old {
             self.close(owner, &id, &mut out);
         }
-        self.recent_sos.retain(|_, times| times.back().is_some_and(|t| now.saturating_sub(*t) < 600_000));
+        self.recent_sos
+            .retain(|_, times| times.back().is_some_and(|t| now.saturating_sub(*t) < 600_000));
         out.extend(self.schedule(now));
         out
     }
@@ -256,7 +274,8 @@ impl Core {
     }
 
     fn close(&mut self, owner: ConnectionId, id: &IncidentId, out: &mut Outbox) {
-        let Some(index) = self.incidents.iter().position(|i| i.owner == owner && i.id == *id) else {
+        let Some(index) = self.incidents.iter().position(|i| i.owner == owner && i.id == *id)
+        else {
             return;
         };
         for task in self.incidents.remove(index).tasks {
@@ -271,15 +290,14 @@ impl Core {
         self.incidents.iter().find_map(|i| Some((i, i.tasks.iter().find(|t| t.id == task_id)?)))
     }
 
-    fn finish(&mut self, task_id: &str, state: Progress, reason: &str, out: &mut Outbox) {
+    fn finish(&mut self, task_id: &str, state: TaskState, out: &mut Outbox) {
         for incident in &mut self.incidents {
             let Some(index) = incident.tasks.iter().position(|t| t.id == task_id) else { continue };
-            incident.tasks[index].state = state;
-            let report = match state {
-                Progress::Done => TaskState::Done,
-                _ => TaskState::Failed(reason.to_owned()),
+            incident.tasks[index].state = match state {
+                TaskState::Done => Progress::Done,
+                _ => Progress::Failed,
             };
-            out.push(incident.report(&incident.tasks[index], report));
+            out.push(incident.report(&incident.tasks[index], state.clone()));
         }
     }
 
@@ -303,16 +321,19 @@ impl Core {
         if !incident.wants(Role::FpVerifier) || incident.copies(Role::FpVerifier) > 0 {
             return;
         }
-        let suits = |id: ConnectionId| !incident.drafted(id) && !incident.has_failed(Role::FpVerifier, id);
+        let suits =
+            |id: ConnectionId| !incident.drafted(id) && !incident.has_failed(Role::FpVerifier, id);
         if self.idle_helpers(incident).into_iter().any(suits) {
             return;
         }
         let spare = incident.tasks.iter().find(|task| {
-            task.state == Progress::Running && incident.copies(task.role) > 1 && suits(task.connection)
+            task.state == Progress::Running
+                && incident.copies(task.role) > 1
+                && suits(task.connection)
         });
         if let Some((connection, task_id)) = spare.map(|t| (t.connection, t.id.clone())) {
             self.busy.remove(&connection);
-            self.finish(&task_id, Progress::Failed, "moved to the false positive check", out);
+            self.finish(&task_id, TaskState::Moved, out);
             out.push((connection, ToNode::Cancel { task_id }));
         }
     }
@@ -358,18 +379,23 @@ impl Core {
             }
         }
 
-        if incident.is_answered() {
+        if incident.is_answered() && incident.judges() >= 2 {
             return plan;
         }
         for connection in std::mem::take(idle) {
             let planned = |role| plan.iter().filter(|(r, _)| *r == role).count();
+            // A check by someone who did not draft the rules is worth the most.
+            let is_checked = incident.has_independent_check() || planned(Role::FpVerifier) > 0;
             let useful = Role::ALL
                 .into_iter()
                 .filter(|role| incident.wants(*role) && !incident.has_tried(*role, connection))
                 .filter(|role| *role != Role::FpVerifier || !incident.drafted(connection))
                 .map(|role| (incident.copies(role) + planned(role), role))
                 .filter(|(copies, _)| *copies < MAX_COPIES)
-                .min_by_key(|(copies, role)| (*copies, std::cmp::Reverse(role.weight())));
+                .min_by_key(|(copies, role)| {
+                    let is_missing_check = *role == Role::FpVerifier && !is_checked;
+                    (!is_missing_check, *copies, std::cmp::Reverse(role.weight()))
+                });
             if let Some((_, role)) = useful {
                 plan.push((role, connection));
             }
@@ -429,8 +455,21 @@ impl Incident {
     }
 
     fn is_answered(&self) -> bool {
-        Role::ALL.iter().all(|role| {
-            self.tasks.iter().any(|t| t.role == *role && t.state == Progress::Done)
+        Role::ALL
+            .iter()
+            .all(|role| self.tasks.iter().any(|t| t.role == *role && t.state == Progress::Done))
+    }
+
+    /// Helpers that have had a say in the rules. A rule needs two of them.
+    fn judges(&self) -> usize {
+        let answers =
+            self.tasks.iter().filter(|t| t.state == Progress::Done && t.role.judges_rules());
+        answers.map(|t| t.connection).collect::<HashSet<_>>().len()
+    }
+
+    fn has_independent_check(&self) -> bool {
+        self.tasks.iter().any(|t| {
+            t.role == Role::FpVerifier && t.state != Progress::Failed && !self.drafted(t.connection)
         })
     }
 
@@ -494,7 +533,12 @@ mod tests {
             self.add_to(connection, tier_gb, secret)
         }
 
-        fn add_to(&mut self, connection: ConnectionId, tier_gb: Option<u64>, secret: Secret) -> Outbox {
+        fn add_to(
+            &mut self,
+            connection: ConnectionId,
+            tier_gb: Option<u64>,
+            secret: Secret,
+        ) -> Outbox {
             let keys = Keyring::generate(Some(secret.clone())).unwrap();
             let node = Node {
                 id: keys.id(),
@@ -580,6 +624,23 @@ mod tests {
     }
 
     #[test]
+    fn a_slow_helper_still_gets_to_check_the_rules() {
+        let mut w = World::new();
+        w.add(1, None);
+        w.add(2, Some(24));
+        w.add(3, Some(8));
+        let (id, _) = w.sos(1);
+        // The drafter does everything else, even the check, before the other is done.
+        assert_eq!(assigned(&w.answer(3)), [(3, Role::IocExtractor)]);
+        w.send_rules(1, &id);
+        assert_eq!(assigned(&w.answer(3)), [(3, Role::FpVerifier)]);
+        assert_eq!(assigned(&w.answer(3)), [(3, Role::AttackAnalyst)]);
+        assert_eq!(assigned(&w.answer(2)), [(2, Role::FpVerifier)], "a second voice on the rules");
+        assert!(assigned(&w.answer(2)).is_empty(), "two voices are enough");
+        assert!(assigned(&w.answer(3)).is_empty());
+    }
+
+    #[test]
     fn spare_helpers_give_second_opinions() {
         let mut w = World::new();
         w.add(1, None);
@@ -592,7 +653,14 @@ mod tests {
         use Role::*;
         assert_eq!(
             roles,
-            [AttackAnalyst, AttackAnalyst, MitigationDrafter, MitigationDrafter, IocExtractor, IocExtractor]
+            [
+                AttackAnalyst,
+                AttackAnalyst,
+                MitigationDrafter,
+                MitigationDrafter,
+                IocExtractor,
+                IocExtractor
+            ]
         );
     }
 
@@ -619,7 +687,11 @@ mod tests {
         w.sos(1);
         let out = w.core.leave(2, 0);
         assert!(matches!(&out[0], (1, ToNode::Task { state: TaskState::Failed(_), .. })));
-        assert_eq!(assigned(&w.add(3, Some(8))), [(3, Role::MitigationDrafter)], "a late joiner takes over");
+        assert_eq!(
+            assigned(&w.add(3, Some(8))),
+            [(3, Role::MitigationDrafter)],
+            "a late joiner takes over"
+        );
     }
 
     #[test]
@@ -689,7 +761,10 @@ mod tests {
         let steal = ToRelay::Proposal { task_id: task_id.clone(), proposal: forged.clone() };
         assert!(w.core.receive(3, steal.clone(), 0).is_empty(), "not its task");
         let out = w.core.receive(2, steal, 0);
-        assert!(!out.iter().any(|(_, m)| matches!(m, ToNode::Proposal { .. })), "not its signature");
+        assert!(
+            !out.iter().any(|(_, m)| matches!(m, ToNode::Proposal { .. })),
+            "not its signature"
+        );
 
         assert!(w.core.receive(3, ToRelay::Close { incident_id: id }, 0).is_empty());
         assert_eq!(w.core.open_incidents(), 1, "only the owner can close an incident");

@@ -38,7 +38,10 @@ tokio-tungstenite = { version = "0.30", default-features = false, features = ["h
 toml = "1.2"
 
 [target.'cfg(unix)'.dependencies]
-rustix = { version = "1.1", features = ["process"] }
+rustix = { version = "1.1", features = ["fs", "process"] }
+
+[target.'cfg(windows)'.dependencies]
+filedescriptor = "0.8"
 
 [dev-dependencies]
 jsonschema = { version = "0.67", default-features = false }

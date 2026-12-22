@@ -13,7 +13,7 @@ use crate::action::Action;
 use crate::bundle::{IncidentBundle, IncidentId};
 use crate::crypto::{Keyring, Purpose, Signed};
 use crate::engine::{Engine, Job, Phase};
-use crate::link::{Address, Card, KnownRelays, Link, OpenError, denied};
+use crate::link::{Link, Member, OpenError, denied};
 use crate::proposal::{MAX_ITEMS, Role};
 use crate::protocol::{Capability, ToNode, ToRelay};
 
@@ -28,12 +28,9 @@ pub enum Event {
 }
 
 pub struct Helper {
-    pub address: Address,
-    pub keys: Arc<Keyring>,
-    pub name: String,
+    pub member: Member,
     pub engine: Engine,
     pub tier_gb: u64,
-    pub known: Option<KnownRelays>,
 }
 
 struct Running {
@@ -68,9 +65,8 @@ impl Helper {
     }
 
     async fn connect(&self) -> Result<Link, OpenError> {
-        let helper = Some(Capability { engine: self.engine.info(), tier_gb: self.tier_gb });
-        let card = Card { name: self.name.clone(), helper };
-        Link::open(&self.address, &self.keys, &card, self.known.as_ref()).await
+        let helper = Capability { engine: self.engine.info(), tier_gb: self.tier_gb };
+        self.member.connect(Some(helper)).await
     }
 
     /// Works for one connection. Returns when it ends, and fails only when the
@@ -80,7 +76,13 @@ impl Helper {
         while let Some(message) = link.next().await {
             match message {
                 ToNode::Assign { task_id, incident_id, role, incident, rules } => {
-                    let job = match self.accept(&task_id, &incident_id, role, &incident, rules.as_ref()) {
+                    let job = match self.accept(
+                        &task_id,
+                        &incident_id,
+                        role,
+                        &incident,
+                        rules.as_ref(),
+                    ) {
                         Ok(job) => job,
                         Err(error) => {
                             let reason = crate::text::clean(&error.to_string(), 160);
@@ -89,15 +91,18 @@ impl Helper {
                         }
                     };
                     let _ = events.send(Event::Started { incident: job.incident.clone(), role });
+                    // Held until the task is on the list. Fast work could end before
+                    // that otherwise, and its answer would never be sent.
+                    let mut list = running.lock().unwrap();
                     let work = tokio::spawn(work(
                         self.engine.clone(),
-                        self.keys.clone(),
+                        self.member.keys.clone(),
                         job,
                         link.sender(),
                         events.clone(),
                         running.clone(),
                     ));
-                    running.lock().unwrap().insert(task_id, Running { incident_id, role, work });
+                    list.insert(task_id, Running { incident_id, role, work });
                 }
                 ToNode::Cancel { task_id } => {
                     if let Some(task) = running.lock().unwrap().remove(&task_id) {
@@ -127,7 +132,7 @@ impl Helper {
         rules: Option<&Signed>,
     ) -> Result<Job> {
         crate::proposal::check_task_id(task_id).map_err(anyhow::Error::msg)?;
-        let bundle: IncidentBundle = self.keys.open(Purpose::Incident, incident)?;
+        let bundle: IncidentBundle = self.member.keys.open(Purpose::Incident, incident)?;
         bundle.check().map_err(anyhow::Error::msg).context("the incident is malformed")?;
         if bundle.incident_id != *incident_id {
             bail!("the incident has another id than announced");
@@ -136,13 +141,18 @@ impl Helper {
             Some(sealed) if sealed.signer != incident.signer => {
                 bail!("the rules come from another node than the incident")
             }
-            Some(sealed) => self.keys.open(Purpose::Rules, sealed)?,
+            Some(sealed) => self.member.keys.open(Purpose::Rules, sealed)?,
             None => Vec::new(),
         };
         if rules.len() > MAX_ITEMS || rules.iter().any(|rule| rule.check().is_err()) {
             bail!("the rules to check are malformed");
         }
-        Ok(Job { task_id: task_id.into(), role, incident: Arc::new(bundle), rules: Arc::new(rules) })
+        Ok(Job {
+            task_id: task_id.into(),
+            role,
+            incident: Arc::new(bundle),
+            rules: Arc::new(rules),
+        })
     }
 }
 

@@ -80,9 +80,10 @@ impl Hardware {
     /// decides which of them fit.
     pub fn budget(&self) -> Budget {
         match self.gpus.first() {
-            Some(gpu) if gpu.unified => {
-                Budget { tier_gb: gpu.memory_mib >> 10, usable_mib: gpu.memory_mib.saturating_sub(512) }
-            }
+            Some(gpu) if gpu.unified => Budget {
+                tier_gb: gpu.memory_mib >> 10,
+                usable_mib: gpu.memory_mib.saturating_sub(512),
+            },
             // Drivers report a little less than the advertised size, 12282 MiB
             // for a 12 GB card, so round. The desktop and other programs use
             // some of the card too, so leave 1.5 GB free.
@@ -123,7 +124,11 @@ async fn detect_gpus(hardware: &Hardware) -> Vec<Gpu> {
     }
     let mut gpus = nvidia(hardware.ram_mib).await;
     if gpus.is_empty() {
-        gpus = if hardware.os == "windows" { windows_registry().await } else { amd_sysfs(Path::new("/sys/class/drm")) };
+        gpus = if hardware.os == "windows" {
+            windows_registry().await
+        } else {
+            amd_sysfs(Path::new("/sys/class/drm"))
+        };
     }
     gpus.retain(|gpu| gpu.memory_mib >= SMALLEST_GPU_MIB);
     gpus.sort_by_key(|gpu| std::cmp::Reverse(gpu.memory_mib));
@@ -206,9 +211,9 @@ fn parse_sysctl(text: &str) -> Option<(String, u64)> {
 
 fn parse_system_profiler(text: &str) -> Option<(String, u64)> {
     let value = |names: &[&str]| {
-        text.lines().filter_map(|line| line.trim().split_once(": ")).find_map(|(name, value)| {
-            names.contains(&name).then(|| clean(value, 80))
-        })
+        text.lines()
+            .filter_map(|line| line.trim().split_once(": "))
+            .find_map(|(name, value)| names.contains(&name).then(|| clean(value, 80)))
     };
     let chip = value(&["Chip", "Processor Name"])?;
     let memory = value(&["Memory"])?;
@@ -273,7 +278,8 @@ fn parse_registry(sizes: &str, names: &str) -> Vec<Gpu> {
     }
     let mut gpus: Vec<Gpu> = Vec::new();
     for (key, size) in values(sizes) {
-        let Some(name) = values(names).find(|(k, _)| *k == key).map(|(_, name)| clean(name, 80)) else {
+        let Some(name) = values(names).find(|(k, _)| *k == key).map(|(_, name)| clean(name, 80))
+        else {
             continue;
         };
         let bytes = u64::from_str_radix(size.trim_start_matches("0x"), 16).unwrap_or_default();
@@ -285,7 +291,13 @@ fn parse_registry(sizes: &str, names: &str) -> Vec<Gpu> {
         };
         // Old driver entries stay behind, so the same card can appear twice.
         if !gpus.iter().any(|gpu| gpu.name == name && gpu.memory_mib == bytes >> 20) {
-            gpus.push(Gpu { vendor, name, memory_mib: bytes >> 20, free_mib: None, unified: false });
+            gpus.push(Gpu {
+                vendor,
+                name,
+                memory_mib: bytes >> 20,
+                free_mib: None,
+                unified: false,
+            });
         }
     }
     gpus
@@ -322,7 +334,9 @@ pub(crate) mod tests {
         assert_eq!(gpus.len(), 2);
         assert_eq!(gpus[0].name, "NVIDIA GeForce RTX 4070 SUPER");
         assert_eq!((gpus[0].memory_mib, gpus[0].free_mib), (12282, Some(10871)));
-        assert!(parse_nvidia_smi("NVIDIA-SMI has failed because it couldn't communicate", 0).is_empty());
+        assert!(
+            parse_nvidia_smi("NVIDIA-SMI has failed because it couldn't communicate", 0).is_empty()
+        );
 
         let shared = parse_nvidia_smi("NVIDIA GB10, [N/A], [N/A]", 128 << 10);
         assert!(shared[0].unified && shared[0].memory_mib == 96 << 10);
@@ -330,7 +344,10 @@ pub(crate) mod tests {
 
     #[test]
     fn apple_output() {
-        assert_eq!(parse_sysctl("Apple M3 Max\n68719476736\n"), Some(("Apple M3 Max".into(), 64 << 10)));
+        assert_eq!(
+            parse_sysctl("Apple M3 Max\n68719476736\n"),
+            Some(("Apple M3 Max".into(), 64 << 10))
+        );
         let text = "Hardware:\n\n    Hardware Overview:\n\n      Model Name: MacBook Pro\n      Chip: Apple M2\n      Memory: 16 GB\n";
         assert_eq!(parse_system_profiler(text), Some(("Apple M2".into(), 16 << 10)));
         assert_eq!(parse_system_profiler("nothing useful"), None);
@@ -353,9 +370,11 @@ pub(crate) mod tests {
     #[test]
     fn amd_cards_on_linux() {
         let dir = tempfile::tempdir().unwrap();
-        for (card, vendor, bytes) in
-            [("card0", "0x8086", "0"), ("card1", "0x1002", "17163091968"), ("card1-DP-1", "0x1002", "1")]
-        {
+        for (card, vendor, bytes) in [
+            ("card0", "0x8086", "0"),
+            ("card1", "0x1002", "17163091968"),
+            ("card1-DP-1", "0x1002", "1"),
+        ] {
             let device = dir.path().join(card).join("device");
             std::fs::create_dir_all(&device).unwrap();
             std::fs::write(device.join("vendor"), vendor).unwrap();

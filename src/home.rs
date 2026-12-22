@@ -40,6 +40,11 @@ impl Home {
         self.root.join("node.key")
     }
 
+    /// The relay has a key of its own, so a machine can be both.
+    pub fn relay_identity(&self) -> PathBuf {
+        self.root.join("relay.key")
+    }
+
     pub fn models(&self) -> PathBuf {
         self.root.join("models.json")
     }
@@ -52,8 +57,14 @@ impl Home {
         self.root.join("incidents")
     }
 
+    /// The rules that are active on this machine.
     pub fn applied(&self) -> PathBuf {
-        self.root.join("applied")
+        self.root.join("applied.json")
+    }
+
+    /// The relay and the secret from the last `join`.
+    pub fn swarm(&self) -> PathBuf {
+        self.root.join("swarm.json")
     }
 
     /// Records of background processes.

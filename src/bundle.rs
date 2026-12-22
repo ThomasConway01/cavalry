@@ -37,12 +37,13 @@ impl TryFrom<String> for IncidentId {
 
     /// The id becomes a file name and a firewall comment, so its shape is fixed.
     fn try_from(text: String) -> Result<Self, String> {
-        let valid = text.strip_prefix("cav-").and_then(|r| r.split_once('-')).is_some_and(|(d, h)| {
-            d.len() == 8
-                && d.bytes().all(|b| b.is_ascii_digit())
-                && h.len() == 6
-                && h.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
-        });
+        let valid =
+            text.strip_prefix("cav-").and_then(|r| r.split_once('-')).is_some_and(|(d, h)| {
+                d.len() == 8
+                    && d.bytes().all(|b| b.is_ascii_digit())
+                    && h.len() == 6
+                    && h.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+            });
         if valid { Ok(IncidentId(text)) } else { Err("not an incident id".into()) }
     }
 }
@@ -159,8 +160,13 @@ impl IncidentBundle {
         let bounded = |list: usize| list <= 64;
         let stats = &self.stats;
         if ![
-            self.stack.len(), self.redactions.len(), stats.status.len(), stats.attacks.len(),
-            stats.clients.len(), stats.paths.len(), stats.agents.len(),
+            self.stack.len(),
+            self.redactions.len(),
+            stats.status.len(),
+            stats.attacks.len(),
+            stats.clients.len(),
+            stats.paths.len(),
+            stats.agents.len(),
         ]
         .into_iter()
         .all(bounded)
@@ -243,7 +249,9 @@ mod tests {
     fn ids_have_a_fixed_shape() {
         let id = IncidentId::new().unwrap();
         assert_eq!(IncidentId::try_from(id.as_str().to_owned()), Ok(id));
-        for bad in ["", "cav-1-2", "cav-20261222-../../", "cav-20261222-7F3AC2", "cav-2026122x-7f3ac2"] {
+        for bad in
+            ["", "cav-1-2", "cav-20261222-../../", "cav-20261222-7F3AC2", "cav-2026122x-7f3ac2"]
+        {
             assert!(IncidentId::try_from(bad.to_owned()).is_err(), "{bad}");
         }
     }

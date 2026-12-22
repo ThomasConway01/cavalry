@@ -72,10 +72,7 @@ pub fn build(
     let fence = Fence::new()?;
     let system = system(role, &fence);
     let user = user(role, incident, rules, budget, &fence);
-    Ok(vec![
-        Message { role: "system", content: system },
-        Message { role: "user", content: user },
-    ])
+    Ok(vec![Message { role: "system", content: system }, Message { role: "user", content: user }])
 }
 
 fn system(role: Role, fence: &Fence) -> String {
@@ -125,15 +122,21 @@ fn user(
             let attacks: Vec<_> = c.attacks.iter().map(|a| a.slug()).collect();
             format!(
                 "{} requests={} errors={} failed_logins={} attacks={}",
-                c.ip, c.requests, c.errors, c.auth_failures, attacks.join(",")
+                c.ip,
+                c.requests,
+                c.errors,
+                c.auth_failures,
+                attacks.join(",")
             )
         });
         out.push_str("\nThe attackers:\n");
         out.push_str(&fence.wrap("attackers", clients));
     }
     let hits = |hostile: u64, normal: u64| format!("attackers={hostile} visitors={normal}");
-    let paths = stats.paths.iter().map(|p| format!("path {} {}", p.path, hits(p.hostile, p.normal)));
-    let agents = stats.agents.iter().map(|a| format!("agent {} {}", a.agent, hits(a.hostile, a.normal)));
+    let paths =
+        stats.paths.iter().map(|p| format!("path {} {}", p.path, hits(p.hostile, p.normal)));
+    let agents =
+        stats.agents.iter().map(|a| format!("agent {} {}", a.agent, hits(a.hostile, a.normal)));
     out.push_str("\nWhat they requested, and how often normal visitors do the same:\n");
     out.push_str(&fence.wrap("targets", paths.chain(agents)));
 

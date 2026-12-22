@@ -55,10 +55,24 @@ pub struct Settings {
 /// What happens on the relay, for the person running it.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Event {
-    Joined { name: String, helper: Option<Capability>, nodes: usize },
-    Left { name: String, nodes: usize },
-    Sos { name: String, helpers: usize },
-    Refused { address: IpAddr, reason: String },
+    /// A helper joined. Nodes that only call for help show up with `Sos`.
+    Joined {
+        name: String,
+        helper: Capability,
+        helpers: usize,
+    },
+    Left {
+        name: String,
+        helpers: usize,
+    },
+    Sos {
+        name: String,
+        helpers: usize,
+    },
+    Refused {
+        address: IpAddr,
+        reason: String,
+    },
 }
 
 pub struct Relay {
@@ -234,8 +248,11 @@ impl Shared {
     {
         let (mut sink, mut source) = socket.split();
         let nonce = random_hex::<16>()?;
-        let challenge =
-            ToNode::Challenge { protocol: protocol::VERSION, relay: self.keys.id(), nonce: nonce.clone() };
+        let challenge = ToNode::Challenge {
+            protocol: protocol::VERSION,
+            relay: self.keys.id(),
+            nonce: nonce.clone(),
+        };
         send(&mut sink, &challenge).await?;
 
         let first = timeout(HANDSHAKE_LIMIT, receive(&mut source)).await?;
@@ -248,7 +265,7 @@ impl Shared {
             }
         };
 
-        let name = node.name.clone();
+        let (name, room, is_helper) = (node.name.clone(), node.room, node.helper.is_some());
         let (connection, mut queue) = match self.enter(hello, node) {
             Ok(entered) => entered,
             Err(reason) => {
@@ -258,15 +275,17 @@ impl Shared {
         };
         let result = self.converse(connection, &name, &mut sink, &mut source, &mut queue).await;
 
-        let nodes = {
+        let helpers = {
             let now = self.now();
             let mut state = self.state();
             state.queues.remove(&connection);
             let out = state.core.leave(connection, now);
             state.dispatch(out);
-            state.core.nodes()
+            state.core.helpers(room, connection)
         };
-        let _ = self.events.send(Event::Left { name, nodes });
+        if is_helper {
+            let _ = self.events.send(Event::Left { name, helpers });
+        }
         let _ = timeout(Duration::from_secs(2), sink.close()).await;
         result
     }
@@ -283,19 +302,29 @@ impl Shared {
         }
         hello.check()?;
         let room = self.room(&signed, membership.as_ref())?;
-        let node =
-            Node { id: signed.signer, name: hello.name.clone(), room, helper: hello.helper.clone() };
+        let node = Node {
+            id: signed.signer,
+            name: hello.name.clone(),
+            room,
+            helper: hello.helper.clone(),
+        };
         Ok((hello, node))
     }
 
-    fn room(&self, hello: &Signed, membership: Option<&Membership>) -> Result<Option<SwarmId>, String> {
+    fn room(
+        &self,
+        hello: &Signed,
+        membership: Option<&Membership>,
+    ) -> Result<Option<SwarmId>, String> {
         if membership.is_some_and(|m| !m.verify(hello)) {
             return Err("the proof of membership is not valid".into());
         }
         let swarm = membership.map(|m| m.swarm);
         match &self.admission {
             Admission::Swarm(expected) if swarm == Some(*expected) => Ok(swarm),
-            Admission::Swarm(_) => Err("the swarm secret is missing or wrong for this relay".into()),
+            Admission::Swarm(_) => {
+                Err("the swarm secret is missing or wrong for this relay".into())
+            }
             Admission::Keys(keys) if keys.contains(&hello.signer) => Ok(swarm),
             Admission::Keys(_) => {
                 Err(format!("this node's key is not on the relay's list, it is {}", hello.signer))
@@ -305,9 +334,12 @@ impl Shared {
         }
     }
 
-    fn enter(&self, hello: Hello, node: Node) -> Result<(ConnectionId, mpsc::Receiver<ToNode>), String> {
+    fn enter(
+        &self,
+        hello: Hello,
+        node: Node,
+    ) -> Result<(ConnectionId, mpsc::Receiver<ToNode>), String> {
         let (queue, receiver) = mpsc::channel(QUEUE);
-        let event = |nodes| Event::Joined { name: node.name.clone(), helper: node.helper.clone(), nodes };
         let mut state = self.state();
         state.next += 1;
         let connection = state.next;
@@ -322,7 +354,10 @@ impl Shared {
         match state.core.join(connection, node.clone(), self.now()) {
             Ok(out) => {
                 state.dispatch(out);
-                let _ = self.events.send(event(state.core.nodes()));
+                if let Some(helper) = node.helper {
+                    let helpers = state.core.helpers(node.room, connection) + 1;
+                    let _ = self.events.send(Event::Joined { name: node.name, helper, helpers });
+                }
                 Ok((connection, receiver))
             }
             Err(reason) => {
@@ -400,7 +435,10 @@ pub fn config() -> WebSocketConfig {
         .read_buffer_size(16 << 10)
 }
 
-async fn send(sink: &mut (impl Sink<Message, Error = WsError> + Unpin), message: &ToNode) -> Result<()> {
+async fn send(
+    sink: &mut (impl Sink<Message, Error = WsError> + Unpin),
+    message: &ToNode,
+) -> Result<()> {
     let text = serde_json::to_string(message)?;
     Ok(timeout(SEND_LIMIT, sink.send(Message::text(text))).await??)
 }
@@ -411,7 +449,8 @@ async fn receive(
     while let Some(Ok(message)) = source.next().await {
         if let Message::Text(text) = message {
             return serde_json::from_str(&text).map_err(|_| {
-                "this relay does not understand the message, both sides need the same version".into()
+                "this relay does not understand the message, both sides need the same version"
+                    .into()
             });
         }
     }

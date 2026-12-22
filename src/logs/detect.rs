@@ -6,6 +6,7 @@
 //! sees. A busy site with a steady trickle of 404s stays quiet that way.
 
 use std::collections::{HashMap, VecDeque};
+use std::fmt;
 use std::net::IpAddr;
 
 use serde::{Deserialize, Serialize};
@@ -61,6 +62,14 @@ const SIGNALS: [Signal; 4] =
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Alarm {
     pub reasons: Vec<String>,
+    /// The time in which all of that happened.
+    pub window_secs: u64,
+}
+
+impl fmt::Display for Alarm {
+    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
+        write!(f, "{} in {}s", list(&self.reasons), self.window_secs)
+    }
 }
 
 #[derive(Debug, Default)]
@@ -140,11 +149,10 @@ impl Detector {
             return None;
         }
         self.quiet_until = now + self.thresholds.cooldown_secs;
-        Some(Alarm { reasons })
+        Some(Alarm { reasons, window_secs: self.thresholds.window_secs })
     }
 
     fn reasons(&self) -> Vec<String> {
-        let window = self.thresholds.window_secs;
         let mut reasons = Vec::new();
         for (index, signal) in SIGNALS.into_iter().enumerate() {
             let count = self.totals[index];
@@ -160,16 +168,16 @@ impl Detector {
             }
             let count = thousands(count.into());
             reasons.push(match signal {
-                Signal::AuthFailures => format!("{count} failed logins in {window}s"),
-                Signal::Payloads => format!("{count} requests with {} in {window}s", self.payload_names()),
-                Signal::ServerErrors => format!("{count} server errors in {window}s"),
-                Signal::ClientErrors => format!("{count} rejected requests in {window}s"),
+                Signal::AuthFailures => format!("{count} failed logins"),
+                Signal::Payloads => format!("{count} requests with {}", self.payload_names()),
+                Signal::ServerErrors => format!("{count} server errors"),
+                Signal::ClientErrors => format!("{count} rejected requests"),
             });
         }
         if let Some((ip, count)) = self.clients.iter().max_by_key(|(_, count)| **count)
             && *count >= self.thresholds.per_client.max(1)
         {
-            reasons.push(format!("{} requests from {ip} in {window}s", thousands((*count).into())));
+            reasons.push(format!("{} requests from {ip}", thousands((*count).into())));
         }
         reasons
     }
@@ -240,7 +248,7 @@ mod tests {
         assert_eq!(d.check(10), None);
         feed(&mut d, "POST /login", 401, "203.0.113.7", 1, 12);
         let alarm = d.check(12).expect("the threshold was reached");
-        assert_eq!(alarm.reasons, ["20 failed logins in 60s"]);
+        assert_eq!(alarm.reasons, ["20 failed logins"]);
 
         feed(&mut d, "POST /login", 401, "203.0.113.7", 50, 20);
         assert_eq!(d.check(20), None, "still cooling down");
@@ -266,14 +274,14 @@ mod tests {
         feed(&mut d, "GET /i?id=1%27%20OR%201=1--", 500, "203.0.113.7", 6, 1);
         feed(&mut d, "GET /d?f=../../etc/passwd", 403, "203.0.113.7", 6, 1);
         let alarm = d.check(1).unwrap();
-        assert_eq!(alarm.reasons, ["12 requests with SQL injection and path traversal in 60s"]);
+        assert_eq!(alarm.reasons, ["12 requests with SQL injection and path traversal"]);
     }
 
     #[test]
     fn a_flood_from_one_address_is_seen() {
         let mut d = Detector::new(Thresholds::default(), 0);
         feed(&mut d, "GET /", 200, "203.0.113.7", 600, 5);
-        assert_eq!(d.check(5).unwrap().reasons, ["600 requests from 203.0.113.7 in 60s"]);
+        assert_eq!(d.check(5).unwrap().reasons, ["600 requests from 203.0.113.7"]);
     }
 
     /// A crawler that always finds 150 dead links a minute is not an attack, but
@@ -283,7 +291,14 @@ mod tests {
         let thresholds = Thresholds { client_errors: 200, ..Thresholds::default() };
         let mut d = Detector::new(thresholds, 0);
         for second in 0..600 {
-            feed(&mut d, "GET /dead", 404, "192.0.2.5", if second % 2 == 0 { 5 } else { 0 }, second);
+            feed(
+                &mut d,
+                "GET /dead",
+                404,
+                "192.0.2.5",
+                if second % 2 == 0 { 5 } else { 0 },
+                second,
+            );
             assert_eq!(d.check(second), None, "at second {second}");
         }
         feed(&mut d, "GET /dead", 404, "192.0.2.5", 100, 601);

@@ -39,6 +39,17 @@ const CLOUDFLARE: [&str; 22] = [
     "2c0f:f248::/32",
 ];
 
+/// Networks a reverse proxy in front of this server can call from.
+pub const PRIVATE_NETWORKS: [&str; 7] = [
+    "127.0.0.0/8",
+    "10.0.0.0/8",
+    "172.16.0.0/12",
+    "192.168.0.0/16",
+    "100.64.0.0/10",
+    "::1/128",
+    "fc00::/7",
+];
+
 static CDN: LazyLock<Vec<IpNet>> =
     LazyLock::new(|| CLOUDFLARE.iter().map(|n| n.parse().expect("valid network")).collect());
 
@@ -74,6 +85,10 @@ fn is_private_v6(ip: Ipv6Addr) -> bool {
         || ip.is_multicast()
         || first & 0xfe00 == 0xfc00 // unique local
         || first & 0xffc0 == 0xfe80 // link local
+}
+
+pub fn cdn_networks() -> impl Iterator<Item = IpNet> {
+    CDN.iter().copied()
 }
 
 pub fn is_cdn(ip: IpAddr) -> bool {
@@ -121,7 +136,10 @@ impl Guardrails {
             return Err(format!("{} is a private address", target.addr()));
         }
         if let Some(net) = CDN.iter().find(|net| overlaps(net)) {
-            return Err(format!("{} belongs to Cloudflare ({net}), blocking it takes your site offline", target.addr()));
+            return Err(format!(
+                "{} belongs to Cloudflare ({net}), blocking it takes your site offline",
+                target.addr()
+            ));
         }
         match self.protected.iter().find(|(net, _)| overlaps(net)) {
             Some((_, why)) => Err(format!("{} is protected, {why}", target.addr())),
@@ -134,9 +152,9 @@ fn ssh_client(value: Option<&str>) -> Option<IpAddr> {
     value?.split_whitespace().next()?.parse().ok()
 }
 
-/// Connecting a UDP socket sends nothing. It only asks the system which local
-/// address it would use.
-fn outbound_address() -> Option<IpAddr> {
+/// The address other machines can reach this one at. Connecting a UDP socket
+/// sends nothing, it only asks the system which local address it would use.
+pub fn outbound_address() -> Option<IpAddr> {
     let socket = UdpSocket::bind("0.0.0.0:0").ok()?;
     socket.connect("192.0.2.1:9").ok()?;
     Some(socket.local_addr().ok()?.ip()).filter(|ip| !ip.is_unspecified())
@@ -153,8 +171,18 @@ mod tests {
     #[test]
     fn private_ranges_are_recognised() {
         for ip in [
-            "10.1.2.3", "172.16.0.1", "192.168.1.1", "127.0.0.1", "169.254.1.1", "100.64.0.3",
-            "0.0.0.0", "255.255.255.255", "::1", "fe80::1", "fd7a:115c:a1e0::1", "::ffff:10.0.0.1",
+            "10.1.2.3",
+            "172.16.0.1",
+            "192.168.1.1",
+            "127.0.0.1",
+            "169.254.1.1",
+            "100.64.0.3",
+            "0.0.0.0",
+            "255.255.255.255",
+            "::1",
+            "fe80::1",
+            "fd7a:115c:a1e0::1",
+            "::ffff:10.0.0.1",
         ] {
             assert!(is_private(ip.parse().unwrap()), "{ip}");
         }

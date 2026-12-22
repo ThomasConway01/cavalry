@@ -1,4 +1,4 @@
+# Written by Thomas Conway
 /target
 *.log
 .DS_Store
-cavalry-report-*/

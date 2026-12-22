@@ -83,7 +83,9 @@ impl Action {
             Action::BlockIp { target } => {
                 let min = if target.addr().is_ipv4() { MIN_PREFIX_V4 } else { MIN_PREFIX_V6 };
                 if target.prefix_len() < min {
-                    return Err(format!("{target} is too broad, the widest allowed block is /{min}"));
+                    return Err(format!(
+                        "{target} is too broad, the widest allowed block is /{min}"
+                    ));
                 }
                 Ok(())
             }
@@ -145,17 +147,33 @@ pub fn check_path(path: &str) -> Result<(), String> {
 /// User agent fragments. Short or generic ones would block real browsers.
 pub fn check_agent(text: &str) -> Result<(), String> {
     const TOO_GENERIC: [&str; 14] = [
-        "mozilla", "chrome", "safari", "firefox", "edge", "webkit", "gecko", "windows", "macintosh",
-        "linux", "iphone", "android", "opera", "compatible",
+        "mozilla",
+        "chrome",
+        "safari",
+        "firefox",
+        "edge",
+        "webkit",
+        "gecko",
+        "windows",
+        "macintosh",
+        "linux",
+        "iphone",
+        "android",
+        "opera",
+        "compatible",
     ];
     if !(3..=80).contains(&text.len()) {
         return Err("a user agent fragment needs 3 to 80 characters".into());
     }
-    if let Some(c) = text.chars().find(|c| !c.is_ascii_alphanumeric() && !" -_./:+()".contains(*c)) {
+    if let Some(c) = text.chars().find(|c| !c.is_ascii_alphanumeric() && !" -_./:+()".contains(*c))
+    {
         return Err(format!("a user agent fragment cannot contain {c:?}"));
     }
     let lower = text.trim().to_lowercase();
-    if TOO_GENERIC.iter().any(|g| lower == *g || g.starts_with(&lower) || lower.starts_with("mozilla/")) {
+    if TOO_GENERIC
+        .iter()
+        .any(|g| lower == *g || g.starts_with(&lower) || lower.starts_with("mozilla/"))
+    {
         return Err(format!("{text:?} would match ordinary browsers"));
     }
     Ok(())
@@ -220,19 +238,8 @@ mod tests {
     fn paths_cannot_carry_syntax() {
         assert!(check_path("/api/v1/login").is_ok());
         for bad in [
-            "login",
-            "//evil",
-            "/a b",
-            "/a\"b",
-            "/a;b",
-            "/a{b}",
-            "/a$(id)",
-            "/a\nb",
-            "/a%00",
-            "/../etc",
-            "/a\\b",
-            "/a'b",
-            "/a`id`",
+            "login", "//evil", "/a b", "/a\"b", "/a;b", "/a{b}", "/a$(id)", "/a\nb", "/a%00",
+            "/../etc", "/a\\b", "/a'b", "/a`id`",
         ] {
             assert!(check_path(bad).is_err(), "{bad:?} should be rejected");
         }

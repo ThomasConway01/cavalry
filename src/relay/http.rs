@@ -154,7 +154,9 @@ mod tests {
         assert_eq!(rest, b"rest");
         let key = request.websocket_key().unwrap();
         assert!(accept(key).contains("s3pPLMBiTxaQ9kYGzzhZRbK+xOo="), "the example from RFC 6455");
-        assert!(parse("GET / HTTP/1.1\r\nHost: x\r\n\r\n").await.unwrap().0.websocket_key().is_none());
+        assert!(
+            parse("GET / HTTP/1.1\r\nHost: x\r\n\r\n").await.unwrap().0.websocket_key().is_none()
+        );
     }
 
     #[tokio::test]

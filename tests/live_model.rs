@@ -37,8 +37,7 @@ async fn a_real_model_does_every_role() {
         memory_mib: 0,
         fits: true,
     };
-    let engine =
-        Engine::Llm(Llm::new(Ollama::from_env().unwrap(), &choice, false).await.unwrap());
+    let engine = Engine::Llm(Llm::new(Ollama::from_env().unwrap(), &choice, false).await.unwrap());
 
     for role in Role::ALL {
         let job = Job {
@@ -48,7 +47,11 @@ async fn a_real_model_does_every_role() {
             rules: Arc::new(rules.clone()),
         };
         let proposal = engine.run(&job, |_| ()).await;
-        println!("\n{role}, {} ms\n{}", proposal.elapsed_ms, serde_json::to_string_pretty(&proposal).unwrap());
+        println!(
+            "\n{role}, {} ms\n{}",
+            proposal.elapsed_ms,
+            serde_json::to_string_pretty(&proposal).unwrap()
+        );
         assert_eq!(proposal.check(), Ok(()));
         assert!(matches!(proposal.engine, EngineInfo::Ollama { .. }), "{}", proposal.summary);
     }

@@ -139,11 +139,8 @@ mod tests {
     fn the_analysis_finds_exactly_the_simulated_attackers() {
         let log = attack_log(90);
         let analysis = analyze(&log);
-        let expected: HashSet<IpAddr> = STUFFING
-            .iter()
-            .chain([&INJECTION, &TRAVERSAL])
-            .map(|ip| ip.parse().unwrap())
-            .collect();
+        let expected: HashSet<IpAddr> =
+            STUFFING.iter().chain([&INJECTION, &TRAVERSAL]).map(|ip| ip.parse().unwrap()).collect();
         assert_eq!(analysis.hostile, expected);
         let classes: Vec<AttackClass> = analysis.attacks.iter().map(|a| a.class).collect();
         for class in [

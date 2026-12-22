@@ -206,12 +206,22 @@ impl<'a> Analysis<'a> {
         line.classes.has_payload() || line.ip.is_some_and(|ip| self.hostile.contains(&ip))
     }
 
-    /// True when most requests arrive through a proxy or CDN.
+    /// True when requests arrive through a proxy or CDN. One that passes on the
+    /// client's address leaves no doubt. Without that, most requests have to
+    /// come from inside, because health checks do too.
     pub fn behind_proxy(&self) -> bool {
-        let through = |l: &&Line| {
-            l.proxied || l.ip.is_some_and(|ip| is_cdn(ip) || (is_private(ip) && l.status > 0))
+        let share = |test: &dyn Fn(&Line) -> bool, percent| {
+            self.lines.iter().filter(|l| test(l)).count() * 100 > self.lines.len() * percent
         };
-        self.lines.iter().filter(through).count() * 2 > self.lines.len()
+        let from_inside =
+            |l: &Line| l.ip.is_some_and(|ip| is_cdn(ip) || (is_private(ip) && l.status > 0));
+        share(&|l| l.proxy.is_some(), 10) || share(&|l| l.proxy.is_some() || from_inside(l), 50)
+    }
+
+    /// True when Cloudflare is the proxy.
+    pub fn behind_cloudflare(&self) -> bool {
+        let through = |l: &&Line| l.proxy.or(l.ip).is_some_and(is_cdn);
+        self.lines.iter().filter(through).count() * 10 > self.lines.len()
     }
 
     /// Hostile clients with a public address, busiest first.
@@ -222,7 +232,9 @@ impl<'a> Analysis<'a> {
             .filter(|ip| !is_private(**ip) && !is_cdn(**ip))
             .filter_map(|ip| self.clients.get(ip).map(|c| (*ip, c)))
             .collect();
-        found.sort_by_key(|(ip, c)| (std::cmp::Reverse(c.payloads * 5 + c.auth_failures + c.probes), *ip));
+        found.sort_by_key(|(ip, c)| {
+            (std::cmp::Reverse(c.payloads * 5 + c.auth_failures + c.probes), *ip)
+        });
         found
     }
 
@@ -326,16 +338,26 @@ impl<'a> Analysis<'a> {
         for attack in &self.attacks {
             let of_class = |line: &&Line| {
                 if attack.class == AttackClass::Flood {
-                    line.ip.and_then(|ip| self.clients.get(&ip)).is_some_and(|c| c.classes.contains(AttackClass::Flood))
+                    line.ip
+                        .and_then(|ip| self.clients.get(&ip))
+                        .is_some_and(|c| c.classes.contains(AttackClass::Flood))
                 } else {
                     line.classes.contains(attack.class) && self.is_hostile_line(line)
                 }
             };
-            picked.extend(varied(self.lines.iter().enumerate().filter(|(_, l)| of_class(l)), 3, share));
+            picked.extend(varied(
+                self.lines.iter().enumerate().filter(|(_, l)| of_class(l)),
+                3,
+                share,
+            ));
         }
         if picked.is_empty() {
             // No known pattern. Errors are the best lead there is.
-            picked = varied(self.lines.iter().enumerate().filter(|(_, l)| l.is_error() || l.status == 0), 3, max);
+            picked = varied(
+                self.lines.iter().enumerate().filter(|(_, l)| l.is_error() || l.status == 0),
+                3,
+                max,
+            );
         }
         picked.sort_by_key(|(index, _)| *index);
         picked.dedup_by_key(|(index, _)| *index);
@@ -344,11 +366,9 @@ impl<'a> Analysis<'a> {
 
     /// Ordinary requests, one per path.
     fn baseline(&self, max: usize) -> Vec<&Line<'a>> {
-        let normal = self
-            .lines
-            .iter()
-            .enumerate()
-            .filter(|(_, l)| l.classes.is_empty() && !l.is_error() && l.status > 0 && !self.is_hostile_line(l));
+        let normal = self.lines.iter().enumerate().filter(|(_, l)| {
+            l.classes.is_empty() && !l.is_error() && l.status > 0 && !self.is_hostile_line(l)
+        });
         varied(normal, 1, max).into_iter().map(|(_, line)| line).collect()
     }
 
@@ -451,7 +471,9 @@ mod tests {
 
     fn access(ip: &str, second: usize, request: &str, status: u16, agent: &str) -> String {
         let (m, s) = (second / 60 % 60, second % 60);
-        format!("{ip} - - [22/Dec/2026:11:{m:02}:{s:02} +0000] \"{request} HTTP/1.1\" {status} 512 \"-\" \"{agent}\"\n")
+        format!(
+            "{ip} - - [22/Dec/2026:11:{m:02}:{s:02} +0000] \"{request} HTTP/1.1\" {status} 512 \"-\" \"{agent}\"\n"
+        )
     }
 
     const BROWSER: &str = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/131.0.0.0";
@@ -469,14 +491,25 @@ mod tests {
             log += &access("203.0.113.7", i / 8, "POST /login", 401, "python-requests/2.31");
         }
         for i in 0..40 {
-            log += &access("198.51.100.23", i, &format!("GET /item?id={i}%27%20OR%201=1--"), 500, "sqlmap/1.8");
+            log += &access(
+                "198.51.100.23",
+                i,
+                &format!("GET /item?id={i}%27%20OR%201=1--"),
+                500,
+                "sqlmap/1.8",
+            );
             log += &access("198.51.100.99", i, "GET /dl?f=../../../etc/passwd", 403, BROWSER);
         }
         log
     }
 
     fn context() -> Context {
-        Context { node: "web-01".into(), trigger: Trigger::Manual, stack: vec!["nginx".into()], note: None }
+        Context {
+            node: "web-01".into(),
+            trigger: Trigger::Manual,
+            stack: vec!["nginx".into()],
+            note: None,
+        }
     }
 
     #[test]
@@ -498,7 +531,15 @@ mod tests {
     #[test]
     fn quiet_logs_raise_no_alarm() {
         let log: String = (0..500)
-            .map(|i| access(&format!("192.0.2.{}", i % 20 + 1), i / 8, &format!("GET /p/{i}"), 200, BROWSER))
+            .map(|i| {
+                access(
+                    &format!("192.0.2.{}", i % 20 + 1),
+                    i / 8,
+                    &format!("GET /p/{i}"),
+                    200,
+                    BROWSER,
+                )
+            })
             .collect();
         assert!(!analyze(&log).is_attack());
         assert!(!analyze("").is_attack());
@@ -532,7 +573,10 @@ mod tests {
             })
             .collect();
         let bundle = analyze(&log).bundle(context(), 30).unwrap();
-        assert_eq!(bundle.stats.paths[0], PathStat { path: "/api/login".into(), hostile: 60, normal: 0 });
+        assert_eq!(
+            bundle.stats.paths[0],
+            PathStat { path: "/api/login".into(), hostile: 60, normal: 0 }
+        );
         assert_eq!(bundle.stats.agents[0].agent, "curl/8.5");
         assert_eq!(bundle.stats.clients[0].auth_failures, 60);
     }

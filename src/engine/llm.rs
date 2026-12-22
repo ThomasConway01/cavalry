@@ -24,7 +24,7 @@ use crate::prompt;
 use crate::proposal::{
     AttackFinding, EngineInfo, Indicator, MitigationProposal, ProposedAction, Review, Role, Verdict,
 };
-use crate::text::clean;
+use crate::text::prose;
 
 /// Longer than this and the relay would hand the task to someone else.
 const TIME_LIMIT: Duration = Duration::from_secs(270);
@@ -141,7 +141,7 @@ impl Llm {
         if found == 0 {
             bail!("it named nothing that occurs in the evidence");
         }
-        proposal.summary = clean(&summary, 400);
+        proposal.summary = prose(&summary, 400);
         proposal.check().map_err(anyhow::Error::msg)?;
         Ok(proposal)
     }
@@ -170,7 +170,8 @@ impl Evidence {
     fn new(incident: &IncidentBundle) -> Self {
         let stats = &incident.stats;
         let lines = incident.evidence.iter();
-        let names = stats.paths.iter().map(|p| &p.path).chain(stats.agents.iter().map(|a| &a.agent));
+        let names =
+            stats.paths.iter().map(|p| &p.path).chain(stats.agents.iter().map(|a| &a.agent));
         let mut text = String::new();
         for part in lines.chain(names) {
             text.push_str(&part.to_lowercase());
@@ -206,7 +207,7 @@ fn blockable(name: &str) -> Option<AttackClass> {
 }
 
 fn reason(text: &str) -> String {
-    clean(text, 240)
+    prose(text, 240)
 }
 
 #[derive(Deserialize)]
@@ -319,7 +320,7 @@ impl AnalysisForm {
                     class,
                     technique: class.technique().map(Into::into),
                     cwe: class.cwe().map(Into::into),
-                    explanation: match clean(&item.explanation, 800) {
+                    explanation: match prose(&item.explanation, 800) {
                         text if text.is_empty() => class.explanation().into(),
                         text => text,
                     },
@@ -410,15 +411,17 @@ impl DraftForm {
             let class = item.class.parse().ok().filter(|class| has_payload(incident, *class));
             let fix = class.and_then(AttackClass::cwe).map(|cwe| Action::CodeFix {
                 cwe: cwe.into(),
-                title: clean(&item.title, 120),
-                guidance: clean(&item.guidance, 800),
+                title: prose(&item.title, 120),
+                guidance: prose(&item.guidance, 800),
             });
             drafts.push((fix.filter(|_| !item.guidance.trim().is_empty()), ""));
         }
         let mut seen = HashSet::new();
         drafts
             .into_iter()
-            .filter_map(|(action, why)| Some(ProposedAction { action: action?, reason: reason(why) }))
+            .filter_map(|(action, why)| {
+                Some(ProposedAction { action: action?, reason: reason(why) })
+            })
             .filter(|p| p.action.check().is_ok() && seen.insert(p.action.key()))
             .collect()
     }
@@ -460,15 +463,12 @@ impl ReviewForm {
 fn format(role: Role, rules: usize) -> Value {
     let text = |max: u32| json!({ "type": "string", "maxLength": max });
     let object = |fields: Value| {
-        let required: Vec<&String> = fields.as_object().expect("fields are an object").keys().collect();
+        let required: Vec<&String> =
+            fields.as_object().expect("fields are an object").keys().collect();
         json!({ "type": "object", "properties": fields, "required": required, "additionalProperties": false })
     };
-    let list = |max: usize, fields: Value| {
-        json!({ "type": "array", "maxItems": max, "items": object(fields) })
-    };
-    let slugs = |classes: &[AttackClass]| {
-        json!({ "type": "string", "enum": classes.iter().map(|c| c.slug()).collect::<Vec<_>>() })
-    };
+    let list = |max: usize, fields: Value| json!({ "type": "array", "maxItems": max, "items": object(fields) });
+    let slugs = |classes: &[AttackClass]| json!({ "type": "string", "enum": classes.iter().map(|c| c.slug()).collect::<Vec<_>>() });
     let why = || text(120);
     match role {
         Role::IocExtractor => object(json!({
@@ -597,7 +597,8 @@ mod tests {
 
     #[test]
     fn an_answer_without_anything_real_is_an_error() {
-        let empty = json!({ "summary": "All clear.", "block_ips": [{ "ip": "1.2.3.4" }] }).to_string();
+        let empty =
+            json!({ "summary": "All clear.", "block_ips": [{ "ip": "1.2.3.4" }] }).to_string();
         let error = llm().read(&job(Role::MitigationDrafter), &empty).unwrap_err().to_string();
         assert!(error.contains("nothing that occurs in the evidence"));
         assert!(llm().read(&job(Role::MitigationDrafter), "I cannot help with that.").is_err());
@@ -625,7 +626,10 @@ mod tests {
         ]});
         let reviews = llm().read(&job(Role::FpVerifier), &answer.to_string()).unwrap().reviews;
         assert_eq!(reviews.len(), 2);
-        assert_eq!((reviews[1].action.as_str(), reviews[1].verdict), ("block_path:/item", Verdict::Risky));
+        assert_eq!(
+            (reviews[1].action.as_str(), reviews[1].verdict),
+            ("block_path:/item", Verdict::Risky)
+        );
     }
 
     #[test]
@@ -635,9 +639,13 @@ mod tests {
             incident.evidence = vec!["203.0.113.7 GET /item?id=1' OR '1'='1 ".repeat(6); 400];
             incident.baseline = incident.evidence.clone();
             for role in Role::ALL {
-                let messages = prompt::build(role, &incident, &[], budget(context, on_gpu)).unwrap();
+                let messages =
+                    prompt::build(role, &incident, &[], budget(context, on_gpu)).unwrap();
                 let characters: usize = messages.iter().map(|m| m.content.chars().count()).sum();
-                assert!(characters / 2 < (context - MAX_ANSWER_TOKENS) as usize, "{role} {context}");
+                assert!(
+                    characters / 2 < (context - MAX_ANSWER_TOKENS) as usize,
+                    "{role} {context}"
+                );
             }
         }
     }

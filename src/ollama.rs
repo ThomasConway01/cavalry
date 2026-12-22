@@ -196,11 +196,8 @@ impl Ollama {
     /// Runs a prompt and returns the answer. `on_token` gets the number of
     /// tokens so far. Dropping the future stops the model.
     pub async fn chat(&self, chat: Chat<'_>, mut on_token: impl FnMut(u32)) -> Result<String> {
-        let messages: Vec<Value> = chat
-            .messages
-            .iter()
-            .map(|m| json!({ "role": m.role, "content": m.content }))
-            .collect();
+        let messages: Vec<Value> =
+            chat.messages.iter().map(|m| json!({ "role": m.role, "content": m.content })).collect();
         let mut body = json!({
             "model": chat.model,
             "messages": messages,
@@ -277,7 +274,9 @@ impl Events {
                 if line.trim_ascii().is_empty() {
                     continue;
                 }
-                return serde_json::from_slice(&line).context("unexpected answer from Ollama").map(Some);
+                return serde_json::from_slice(&line)
+                    .context("unexpected answer from Ollama")
+                    .map(Some);
             }
             if self.buffer.len() > Self::MAX_LINE {
                 bail!("unexpected answer from Ollama");
@@ -365,7 +364,10 @@ mod tests {
             let (mut socket, _) = listener.accept().await.unwrap();
             let mut request = [0; 8192];
             let _ = socket.read(&mut request).await;
-            let head = format!("HTTP/1.1 {status}\r\nconnection: close\r\ncontent-length: {}\r\n\r\n", body.len());
+            let head = format!(
+                "HTTP/1.1 {status}\r\nconnection: close\r\ncontent-length: {}\r\n\r\n",
+                body.len()
+            );
             socket.write_all(head.as_bytes()).await.unwrap();
             for piece in body.as_bytes().chunks(7) {
                 socket.write_all(piece).await.unwrap();
@@ -383,7 +385,11 @@ mod tests {
         )
         .await;
         let mut steps = Vec::new();
-        ollama.pull("m", |p| Ok(steps.push((p.done, p.total)))).await.unwrap();
+        let mut on_step = |p: Progress| {
+            steps.push((p.done, p.total));
+            Ok(())
+        };
+        ollama.pull("m", &mut on_step).await.unwrap();
         assert_eq!(steps, [(40, 100), (100, 100), (110, 110)]);
     }
 
@@ -396,7 +402,8 @@ mod tests {
 
     #[tokio::test]
     async fn a_download_can_be_stopped() {
-        let body = "{\"status\":\"pulling a\",\"total\":100,\"completed\":1}\n{\"status\":\"success\"}\n";
+        let body =
+            "{\"status\":\"pulling a\",\"total\":100,\"completed\":1}\n{\"status\":\"success\"}\n";
         let result = serve("200 OK", body).await.pull("m", |_| bail!("too large")).await;
         assert_eq!(result.unwrap_err().to_string(), "too large");
     }

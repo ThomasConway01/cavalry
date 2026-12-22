@@ -67,21 +67,23 @@ impl Kind {
         }
     }
 
-    /// Plural name for summaries.
-    pub fn plural(slug: &str) -> String {
-        match slug {
-            "api_key" => "API keys".into(),
-            "private_ip" => "private IPs".into(),
-            "visitor_ip" => "visitor IPs".into(),
-            "credentials" => "URL credentials".into(),
-            other => format!("{}s", other.replace('_', " ")),
-        }
+    /// The name for a summary, `API keys` or `API key`.
+    pub fn name(slug: &str, count: u32) -> String {
+        let one = match slug {
+            "api_key" => "API key".into(),
+            "private_ip" => "private IP".into(),
+            "visitor_ip" => "visitor IP".into(),
+            "credentials" => "URL login".into(),
+            other => other.replace('_', " "),
+        };
+        if count == 1 { one } else { format!("{one}s") }
     }
 
     /// True for the inside of a placeholder, such as `EMAIL_1`.
     fn is_placeholder(text: &str) -> bool {
         let name = text.trim_end_matches(|c: char| c.is_ascii_digit()).trim_end_matches('_');
-        Kind::ALL.iter().any(|kind| kind.slug().eq_ignore_ascii_case(name)) && name == name.to_uppercase()
+        Kind::ALL.iter().any(|kind| kind.slug().eq_ignore_ascii_case(name))
+            && name == name.to_uppercase()
     }
 
     /// Numbered kinds keep equal values recognisable as equal.
@@ -174,7 +176,13 @@ impl Redactor {
             let Ok(ip) = found.as_str().parse::<IpAddr>() else { continue };
             let ip = ip.to_canonical();
             // `a::b` in a class name or a longer number is not an address.
-            let joined = |c: char| if ip.is_ipv4() { c.is_ascii_digit() } else { c.is_alphanumeric() || c == ':' || c == '_' };
+            let joined = |c: char| {
+                if ip.is_ipv4() {
+                    c.is_ascii_digit()
+                } else {
+                    c.is_alphanumeric() || c == ':' || c == '_'
+                }
+            };
             if before.chars().next_back().is_some_and(joined) || after.is_some_and(joined) {
                 continue;
             }
@@ -195,7 +203,8 @@ impl Redactor {
 
     fn card(&mut self, text: &str) -> String {
         let digits: Vec<u32> = text.chars().filter_map(|c| c.to_digit(10)).collect();
-        if (13..=19).contains(&digits.len()) && (3..=6).contains(&digits[0]) && passes_luhn(&digits) {
+        if (13..=19).contains(&digits.len()) && (3..=6).contains(&digits[0]) && passes_luhn(&digits)
+        {
             self.placeholder(Kind::CardNumber, text)
         } else {
             text.to_owned()
@@ -358,11 +367,7 @@ fn entropy(text: &str) -> f64 {
         seen[byte as usize] += 1;
     }
     let total = text.len() as f64;
-    seen.iter()
-        .filter(|n| **n > 0)
-        .map(|n| f64::from(*n) / total)
-        .map(|p| -p * p.log2())
-        .sum()
+    seen.iter().filter(|n| **n > 0).map(|n| f64::from(*n) / total).map(|p| -p * p.log2()).sum()
 }
 
 #[cfg(test)]
@@ -418,7 +423,10 @@ mod tests {
         assert_eq!(redact("GET /u?email=bob%40example.com"), "GET /u?email=[EMAIL_1]");
         assert_eq!(redact("GET /u?email=bob%2540example.com"), "GET /u?email=[EMAIL_1]");
         assert_eq!(redact("upstream 10.0.3.7:8080 down"), "upstream [PRIVATE_IP_1]:8080 down");
-        assert_eq!(redact("url=http%3A%2F%2F169.254.169.254%2Flatest"), "url=http://[PRIVATE_IP_1]/latest");
+        assert_eq!(
+            redact("url=http%3A%2F%2F169.254.169.254%2Flatest"),
+            "url=http://[PRIVATE_IP_1]/latest"
+        );
         assert_eq!(redact("peer fd7a:115c:a1e0::5 up"), "peer [PRIVATE_IP_1] up");
         assert_eq!(redact("host db-1.prod.internal down"), "host [INTERNAL_HOST_1] down");
         assert_eq!(redact("card 4111 1111 1111 1111 declined"), "card [CARD_NUMBER] declined");
@@ -451,7 +459,10 @@ mod tests {
         ] {
             assert_eq!(redact(line), line);
         }
-        assert_eq!(redact("GET /i?id=1%27%20UNION%20SELECT%20null--"), "GET /i?id=1' UNION SELECT null--");
+        assert_eq!(
+            redact("GET /i?id=1%27%20UNION%20SELECT%20null--"),
+            "GET /i?id=1' UNION SELECT null--"
+        );
     }
 
     #[test]
@@ -460,7 +471,11 @@ mod tests {
         let mut r = Redactor::default();
         let once = r.line(line, 500);
         assert_eq!(redact("token=[EMAIL_1]"), "token=[EMAIL_1]");
-        assert_eq!(redact("password=[ABC123]"), "password=[[SECRET]]", "only real placeholders pass");
+        assert_eq!(
+            redact("password=[ABC123]"),
+            "password=[[SECRET]]",
+            "only real placeholders pass"
+        );
         assert!(!r.is_clean(line));
         assert!(r.is_clean(&once), "{once}");
         assert_eq!(redact(&once), once);

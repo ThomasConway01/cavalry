@@ -56,7 +56,11 @@ impl Engine {
     /// Always returns a proposal that passes [`MitigationProposal::check`]. When
     /// a model fails to give a usable answer the built-in rules take over, and
     /// the proposal says so.
-    pub async fn run(&self, job: &Job, progress: impl Fn(Phase) + Send + Sync) -> MitigationProposal {
+    pub async fn run(
+        &self,
+        job: &Job,
+        progress: impl Fn(Phase) + Send + Sync,
+    ) -> MitigationProposal {
         let started = Instant::now();
         let mut proposal = match self {
             Engine::Rules => rules::work(job),
