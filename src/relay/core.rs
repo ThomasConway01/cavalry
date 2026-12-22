@@ -29,6 +29,9 @@ const MAX_COPIES: usize = 3;
 /// The attacked node sends its rules right after the first draft arrives.
 const RULES_LIMIT: Millis = 2_000;
 const SOS_PER_TEN_MINUTES: usize = 6;
+/// How many incidents a stranger can have open. Without this a few addresses
+/// could keep the whole public swarm busy with made-up attacks.
+const OPEN_PER_STRANGER: usize = 2;
 /// How much of all incidents together is kept in memory.
 const MAX_HELD: usize = 32 << 20;
 
@@ -124,6 +127,7 @@ struct Incident {
     room: Room,
     owner: ConnectionId,
     owner_id: NodeId,
+    origin: Origin,
     sealed: Signed,
     rules: Option<Signed>,
     tasks: Vec<Task>,
@@ -352,6 +356,10 @@ impl Core {
             Room::Public => node.origin(),
             Room::Swarm(_) | Room::Listed => Origin::Node(node.id),
         };
+        let is_theirs = |i: &&Incident| i.room == Room::Public && i.origin == limited;
+        if self.incidents.iter().filter(is_theirs).count() >= OPEN_PER_STRANGER {
+            return Err("the swarm still works on the last calls for help from this address");
+        }
         let recent = self.recent_sos.entry(limited).or_default();
         while recent.front().is_some_and(|t| now.saturating_sub(*t) >= 600_000) {
             recent.pop_front();
@@ -365,6 +373,7 @@ impl Core {
             room: node.room,
             owner,
             owner_id: node.id,
+            origin: limited,
             sealed,
             rules: None,
             tasks: Vec::new(),
@@ -427,10 +436,15 @@ impl Core {
         }
     }
 
-    /// Gives every idle helper something useful to do.
+    /// Gives every idle helper something useful to do. Whoever has the least help
+    /// comes first, so a made-up attack cannot hold up a real one for long.
     fn schedule(&mut self, now: Millis) -> Outbox {
         let mut out = Vec::new();
-        for index in 0..self.incidents.len() {
+        let mut order: Vec<usize> = (0..self.incidents.len()).collect();
+        order.sort_by_key(|index| {
+            self.incidents[*index].tasks.iter().filter(|t| t.state != Progress::Failed).count()
+        });
+        for index in order {
             self.make_room_for_the_check(index, now, &mut out);
             let mut idle = self.idle_helpers(&self.incidents[index]);
             for (role, connection) in self.plan(&self.incidents[index], &mut idle, now) {
@@ -975,12 +989,34 @@ mod tests {
         let mut w = World::new();
         for connection in 1..=7 {
             w.add_stranger(connection, "198.51.100.1", false);
-            let (_, out) = w.sos(connection);
+            let (id, out) = w.sos(connection);
             let is_refused = matches!(out[0], (_, ToNode::Refused { .. }));
             assert_eq!(is_refused, connection == 7, "{connection}");
+            w.core.receive(connection, ToRelay::Close { incident_id: id, defended: None }, 0);
         }
         w.add_stranger(8, "198.51.100.2", false);
         assert!(matches!(w.sos(8).1[0], (8, ToNode::Accepted { .. })));
+    }
+
+    #[test]
+    fn made_up_attacks_cannot_keep_helpers_from_a_real_one() {
+        let mut w = World::new();
+        for connection in 1..=3 {
+            w.add_stranger(connection, "198.51.100.1", false);
+            let (_, out) = w.sos(connection);
+            let is_refused = matches!(out[0], (_, ToNode::Refused { .. }));
+            assert_eq!(is_refused, connection == 3, "two are open already");
+        }
+        w.add_stranger(4, "198.51.100.4", true);
+        w.add_stranger(5, "198.51.100.5", true);
+        w.add_stranger(6, "198.51.100.6", false);
+        let (real, _) = w.sos(6);
+        let helped = |out: &Outbox| {
+            out.iter().any(
+                |(_, m)| matches!(m, ToNode::Assign { incident_id, .. } if *incident_id == real),
+            )
+        };
+        assert!(helped(&w.answer(4)), "the first free helper goes to who has none");
     }
 
     #[test]
