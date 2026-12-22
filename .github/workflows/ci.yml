@@ -71,3 +71,23 @@ jobs:
             Windows) cargo test --locked --test firewall -- --ignored --nocapture ;;
             *) cargo test --locked --test firewall --config "target.'cfg(unix)'.runner = 'sudo -E'" -- --ignored --nocapture ;;
           esac
+
+  # The public relay is the same code without an operating system.
+  cloudflare:
+    name: relay on Cloudflare
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v6
+      - run: |
+          rustup toolchain install stable --profile minimal --component clippy --target wasm32-unknown-unknown
+          rustup default stable
+      - run: cargo clippy --locked --lib --no-default-features --target wasm32-unknown-unknown
+      - run: cargo clippy --locked --target wasm32-unknown-unknown
+        working-directory: cloudflare
+      - run: cargo install --locked worker-build@0.9.0
+      - name: It sleeps and keeps its swarm
+        run: |
+          (cd cloudflare && npx --yes wrangler@4 dev --port 8787) > wrangler.log 2>&1 &
+          timeout 900 sh -c 'until curl -sf http://127.0.0.1:8787/health; do sleep 2; done' || { cat wrangler.log; exit 1; }
+          CAVALRY_TEST_RELAY=127.0.0.1:8787 cargo test --locked --test swarm -- --ignored
