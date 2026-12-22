@@ -37,7 +37,7 @@ pub struct Args {
     /// The secret of the swarm [default: the one of the last join]
     #[arg(long, env = "CAVALRY_SECRET", value_name = "SECRET", hide_env_values = true)]
     secret: Option<Secret>,
-    /// The name other people see [default: the name of this machine]
+    /// The name other people see [default: the name of this machine, or a neutral one in public]
     #[arg(long, value_name = "NAME")]
     name: Option<String>,
     /// Start a private swarm, which only machines with its new secret can join
@@ -86,6 +86,7 @@ pub async fn run(app: &App, args: Args) -> Result<()> {
         ui.text("This is a new swarm. On your other machines, run");
         ui.blank();
         ui.line(&format!("  {}", command(join_command(&member.address, Some(secret)))));
+        ui.blank();
     }
 
     let watcher = match args.watch {

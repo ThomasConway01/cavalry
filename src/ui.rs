@@ -7,6 +7,7 @@
 
 use std::fmt::Write as _;
 use std::io::IsTerminal;
+use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
@@ -136,6 +137,8 @@ pub struct Ui {
     json: bool,
     /// True when lines that were already printed can be replaced.
     can_redraw: bool,
+    /// True right after an empty line, because two of them look like a mistake.
+    is_spaced: Arc<AtomicBool>,
 }
 
 impl Ui {
@@ -146,11 +149,12 @@ impl Ui {
         let has_escapes = features.colors_supported();
         let is_dumb = std::env::var("TERM").is_ok_and(|t| t == "dumb");
         let can_redraw = !json && features.is_attended() && !is_dumb && (has_escapes || cfg!(unix));
-        Ui { term, log: None, json, can_redraw }
+        Ui { term, log: None, json, can_redraw, is_spaced: Arc::default() }
     }
 
     pub fn to_log(json: bool, log: Log) -> Self {
-        Ui { term: Term::stdout(), log: Some(Arc::new(Mutex::new(log))), json, can_redraw: false }
+        let log = Some(Arc::new(Mutex::new(log)));
+        Ui { term: Term::stdout(), log, json, can_redraw: false, is_spaced: Arc::default() }
     }
 
     pub fn is_json(&self) -> bool {
@@ -173,6 +177,7 @@ impl Ui {
     fn put(&self, line: &str) {
         if !self.json {
             self.write_line(line);
+            self.is_spaced.store(line.is_empty(), Relaxed);
         }
     }
 
@@ -185,7 +190,9 @@ impl Ui {
     }
 
     pub fn blank(&self) {
-        self.put("");
+        if !self.is_spaced.load(Relaxed) {
+            self.put("");
+        }
     }
 
     /// The first line of a command.
@@ -283,6 +290,7 @@ impl Ui {
             return String::new();
         }
         let _ = self.term.write_str(&format!("{MARGIN}{} ", bold(question)));
+        self.is_spaced.store(false, Relaxed);
         let mut answer = String::new();
         let _ = std::io::stdin().read_line(&mut answer);
         answer.trim().to_owned()
@@ -319,7 +327,7 @@ impl Ui {
     }
 
     pub fn live(&self) -> Live {
-        Live { ui: self.clone(), drawn: 0 }
+        Live { ui: self.clone(), drawn: 0, was_spaced: false }
     }
 }
 
@@ -336,6 +344,8 @@ pub fn capitalized(text: &str) -> String {
 pub struct Live {
     ui: Ui,
     drawn: usize,
+    /// True when an empty line comes before the first drawn one.
+    was_spaced: bool,
 }
 
 impl Live {
@@ -352,8 +362,9 @@ impl Live {
         let (rows, columns) = self.ui.term.size_checked().unwrap_or((24, 80));
         let lines = &lines[..lines.len().min(usize::from(rows).saturating_sub(2))];
         let mut frame = String::new();
-        if self.drawn > 0 {
-            let _ = write!(frame, "\x1b[{}A", self.drawn);
+        match self.drawn {
+            0 => self.was_spaced = self.ui.is_spaced.load(Relaxed),
+            drawn => _ = write!(frame, "\x1b[{drawn}A"),
         }
         for line in lines {
             let line = truncate_str(line, usize::from(columns).saturating_sub(3), "…");
@@ -363,6 +374,7 @@ impl Live {
         frame.push_str("\r\x1b[J");
         self.drawn = lines.len();
         let _ = self.ui.term.write_str(&frame);
+        self.ui.is_spaced.store(lines.is_empty() && self.was_spaced, Relaxed);
     }
 
     /// Removes the lines again.

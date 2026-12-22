@@ -129,6 +129,7 @@ pub fn prepare(
 
 pub async fn run(app: &App, args: Args) -> Result<()> {
     let ui = &app.ui;
+    ui.title("Cavalry watch", "call the swarm when an attack starts");
     let question =
         "When an attack starts, ask the public swarm? Strangers can read the redacted log";
     let member = app.ask_before_sharing(app.member(&args.swarm)?, &args.swarm, question)?;
@@ -146,7 +147,6 @@ pub async fn run(app: &App, args: Args) -> Result<()> {
         return super::background::announce(app, &record);
     }
 
-    ui.title("Cavalry watch", "call the swarm when an attack starts");
     ui.row("Logs", prepared.logs());
     match &member {
         Some(member) => {
