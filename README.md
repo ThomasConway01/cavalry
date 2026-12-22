@@ -2,9 +2,9 @@
 
 **When one machine is under attack, a swarm of local AI models helps defend it.**
 
-Cavalry is an open source command line tool for incident response. It notices an attack in your server logs, takes out every secret, and asks the machines of your friends or your team for help. Each of them studies the attack with a security model on its own GPU. You get back rules for nginx, Cloudflare or your firewall that at least two of them agree on, tested against your own traffic. Nothing changes until you say yes.
+Cavalry is an open source command line tool for incident response. It notices an attack in your server logs, takes out every secret it finds, and calls other people's machines for help. Each of them studies the attack with a security model on its own GPU. You get back rules for nginx, Cloudflare or your firewall that at least two of them agree on, tested against your own traffic. Nothing changes until you say yes.
 
-One file, written in Rust, for Linux, macOS and Windows. No account, no cloud, no telemetry.
+One file, written in Rust, for Linux, macOS and Windows. No account, and no AI service that reads your logs.
 
 ## Try it
 
@@ -14,36 +14,43 @@ cargo install --locked --git https://github.com/ThomasConway01/cavalry
 cavalry simulate
 ```
 
-No Rust? Take the file for your system from the [releases](https://github.com/ThomasConway01/cavalry/releases).
-
 `simulate` plays a whole attack on this one machine. A shop is hit by credential stuffing, SQL injection and path traversal, and three helpers answer over a real relay. It takes less than a second, needs no model, and changes nothing.
 
 ![A simulated attack: three helpers agree on twelve rules that stop all 1,360 hostile requests and none of the 671 normal ones](docs/simulate.png)
 
+No Rust? On Linux and macOS:
+
+```bash
+# Written by Thomas Conway
+curl -fsSL https://cavalry.run/install.sh | sh
+```
+
+On Windows, in PowerShell:
+
+```powershell
+# Written by Thomas Conway
+irm https://cavalry.run/install.ps1 | iex
+```
+
+Or take the file for your system from the [releases](https://github.com/ThomasConway01/cavalry/releases).
+
 ## Quickstart
 
-**1. Start a relay** on a machine the others can reach, at home, on Tailscale, or on a server. It prints the command for the other machines.
+**Help others.** This picks the best model for your GPU, downloads it with [Ollama](https://ollama.com), and joins the public swarm. You get a notification when your machine helps someone. With `--background` it keeps running after you close the terminal.
 
 ```bash
 # Written by Thomas Conway
-cavalry relay
+cavalry join
 ```
 
-**2. Join** on every machine that should help. This picks the best model for its GPU, downloads it with [Ollama](https://ollama.com), and waits.
-
-```bash
-# Written by Thomas Conway
-cavalry join 192.168.1.10 --secret cav_...
-```
-
-**3. Call for help** on the machine under attack. `--preview` shows exactly what would be shared.
+**Call for help** when your own server is hit. It shows what it took out of the log, and asks before strangers get to read the rest. `--preview` prints every line that would be shared.
 
 ```bash
 # Written by Thomas Conway
 cavalry sos --log /var/log/nginx/access.log
 ```
 
-**4. Or let it notice by itself.** This runs in the background, helps others, calls them when this machine is attacked, and shows a notification for both.
+**Or let it notice by itself.** This helps others, follows the logs of this machine, and calls for help the moment an attack starts.
 
 ```bash
 # Written by Thomas Conway
@@ -52,7 +59,19 @@ cavalry join --watch --background
 
 Then `cavalry review --apply` shows every change, asks, and puts the agreed rules in place. `cavalry undo` takes them back.
 
-No machine that everyone can reach? Meet at `cavalry.run`, a public relay. It passes messages on and cannot read them.
+**Keep it among your own machines.** `--private` starts a swarm with a secret and prints the command for the other machines. Not even the relay can read what they tell each other.
+
+```bash
+# Written by Thomas Conway
+cavalry join --private
+```
+
+**Run the meeting point yourself**, at home, on Tailscale or on a server. It prints the command to join, too.
+
+```bash
+# Written by Thomas Conway
+cavalry relay
+```
 
 ## How it works
 
@@ -68,8 +87,8 @@ The relay hands these out, gives idle helpers second opinions, and replaces help
 ## The trust boundary
 
 - **Helpers cannot run anything.** They can only answer with a [typed proposal](schemas/mitigation-proposal.schema.json), such as `block_ip 203.0.113.7`. It has no field for a command, a config snippet or a pattern. Your machine writes the actual rules from its own templates.
-- **Secrets are removed first.** API keys, tokens, cookies, emails, card numbers, private addresses and the addresses of normal visitors are taken out, and you see a summary. `cavalry sos --preview` shows every line that would leave.
-- **The relay cannot read along.** Incidents and proposals are signed, and encrypted end to end. The relay sees who is there, not what they say.
+- **Secrets are removed first.** API keys, tokens, cookies, emails, card numbers, private addresses, names of your site and users, and the addresses of normal visitors are taken out, and you see a summary.
+- **You choose who reads the rest.** With a secret, only your own machines can. Anyone can join the public swarm, so nothing goes there without a clear yes.
 - **Log lines are data, never instructions.** Attackers write to your logs, so every prompt fences them off, and every answer is checked against the evidence.
 - **Nothing is applied without your yes.** And with only one voice behind it, a rule does not count as agreed.
 
@@ -97,9 +116,10 @@ An agent can start with [llms.txt](llms.txt) to use Cavalry and [AGENTS.md](AGEN
 
 ## More
 
-- [How it works](docs/how-it-works.md): the path of an incident, the protocol, and how rules are judged
-- [Running it](docs/running.md): a public relay with TLS or Docker, starting at boot, all settings
+- [How it works](docs/how-it-works.md): the path of an incident, how rules are judged, and the protocol
+- [Running it](docs/running.md): relays with TLS, Docker or Cloudflare, starting at boot, all settings
 - [Security](docs/security.md): who has to trust whom, and what is not covered
+- [Reporting a vulnerability](SECURITY.md)
 
 ## License
 

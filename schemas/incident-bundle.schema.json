@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://cavalry.run/schemas/incident-bundle.schema.json",
   "title": "IncidentBundle",
-  "description": "Everything a swarm gets to see about an attack. All text went through the sanitizer first, and `cavalry sos --preview --json` prints it without sending anything. It travels encrypted with a key that the relay does not have.",
+  "description": "Everything a swarm gets to see about an attack. All text went through the sanitizer first, and `cavalry sos --preview --json` prints it without sending anything. In a swarm with a secret it travels encrypted with a key that the relay does not have.",
   "type": "object",
   "additionalProperties": false,
   "required": ["schema", "incident_id", "created_at", "node", "trigger", "stack", "stats", "evidence", "baseline", "redactions"],
