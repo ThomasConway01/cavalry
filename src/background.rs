@@ -21,6 +21,7 @@ use crate::crypto::Secret;
 use crate::fail::{Exit, Failure, fail};
 use crate::home::{Home, create_private_dir, write_private};
 use crate::logs::tail::read_end;
+use crate::on_demand;
 use crate::text::clean;
 
 /// Set for the detached process. The value is the name of its record.
@@ -335,17 +336,22 @@ pub fn stop(home: &Home, record: &Record) -> Result<()> {
         process.is_some_and(|p| p.kill_with(signal).unwrap_or_else(|| p.kill()))
     };
     let is_gone = || start_time(record.pid) != Some(record.started);
-    // On Windows it gets no chance to stop the Ollama that it started.
-    if cfg!(windows) && !is_gone() {
-        crate::on_demand::kill_children(record.pid);
-    }
     for attempt in [Signal::Term, Signal::Kill] {
+        // Ended by force, it gets no chance to stop the Ollama that it started.
+        let is_forced = cfg!(windows) || attempt == Signal::Kill;
+        let children = || on_demand::children_of(record.pid, record.started);
+        let left = if is_forced && !is_gone() { children() } else { Vec::new() };
         if !signal(attempt) && !is_gone() {
             bail!("could not stop process {}, it may belong to another user", record.pid);
         }
         let asked = Instant::now();
         while asked.elapsed() < Duration::from_secs(4) {
             if is_gone() {
+                on_demand::kill(&left);
+                if cfg!(windows) {
+                    // It may have started one more in its last moment.
+                    on_demand::kill(&children());
+                }
                 let _ = fs::remove_file(record_path(home, &record.name));
                 return Ok(());
             }
@@ -366,7 +372,7 @@ fn with_process(pid: u32) -> System {
     system
 }
 
-fn start_time(pid: u32) -> Option<u64> {
+pub fn start_time(pid: u32) -> Option<u64> {
     let system = with_process(pid);
     let process = system.process(Pid::from_u32(pid))?;
     let is_dead = matches!(process.status(), sysinfo::ProcessStatus::Zombie);

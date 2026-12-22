@@ -101,6 +101,7 @@ Ollama has to be installed, but it does not have to run. When there is work for 
 
 - To get there, quit the Ollama app and turn off that it starts with your computer. Cavalry never stops an Ollama that it did not start.
 - Your models stay where they are, and nothing is downloaded twice.
+- On Linux, the installer of Ollama sets up a service with models of its own. Cavalry leaves that one alone, so it has to run. It needs little while no model is loaded, and lets go of the model after three minutes. Cavalry starts Ollama itself if you installed it without the service, or if `OLLAMA_MODELS` names a folder with models that you may write to.
 - An Ollama on another machine, named in `OLLAMA_HOST`, has to run by itself.
 - Auto mode does not start Ollama. It has all rights on your machine, and Ollama is a program in your own folder. It uses Ollama while it runs, and the built-in rules otherwise.
 

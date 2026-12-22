@@ -87,17 +87,20 @@ impl Ollama {
     pub fn from_env() -> Result<Self> {
         let mut ollama = Self::new(std::env::var("OLLAMA_HOST").ok().as_deref())?;
         // Auto mode has all rights, and Ollama is often in a folder of the person.
-        ollama.starts = ollama.is_local() && !crate::service::is_this();
+        ollama.starts = is_local(&ollama.base) && !crate::service::is_this();
         Ok(ollama)
     }
 
     pub fn new(host: Option<&str>) -> Result<Self> {
         let base = endpoint(host)?;
+        // This machine answers at once. Windows spends two seconds on finding out
+        // that nobody listens, each time.
+        let limit = Duration::from_millis(if is_local(&base) { 500 } else { 3000 });
         // Ollama is local, so a system proxy would only get in the way.
         let http = Client::builder()
             .no_proxy()
             .tls_backend_preconfigured(crate::link::no_tls()?)
-            .connect_timeout(Duration::from_secs(3))
+            .connect_timeout(limit)
             .build()?;
         Ok(Ollama { base, http, starts: false })
     }
@@ -106,15 +109,9 @@ impl Ollama {
         &self.base
     }
 
-    fn is_local(&self) -> bool {
-        ["http://127.0.0.1:", "http://localhost:", "http://[::1]:"]
-            .iter()
-            .any(|local| self.base.starts_with(local))
-    }
-
     /// True if it does not have to run, because Cavalry starts it for work.
     pub fn is_on_demand(&self) -> bool {
-        self.starts && on_demand::program().is_some()
+        self.starts && !on_demand::is_service() && on_demand::program().is_some()
     }
 
     /// Makes sure that it runs, for as long as the result is kept.
@@ -127,26 +124,6 @@ impl Ollama {
             on_demand::start(self).await?;
         }
         Ok(in_use)
-    }
-
-    /// Gives the memory of all models back.
-    pub async fn unload(&self) {
-        #[derive(Deserialize)]
-        struct Loaded {
-            models: Vec<Name>,
-        }
-        #[derive(Deserialize)]
-        struct Name {
-            name: String,
-        }
-        let limit = Duration::from_secs(5);
-        let loaded = self.http.get(format!("{}/api/ps", self.base)).timeout(limit).send().await;
-        let Ok(loaded) = loaded else { return };
-        let Ok(loaded) = loaded.json::<Loaded>().await else { return };
-        for model in loaded.models {
-            let request = self.http.post(format!("{}/api/generate", self.base)).timeout(limit);
-            let _ = request.json(&json!({ "model": model.name, "keep_alive": 0 })).send().await;
-        }
     }
 
     /// The version of the running server, or an error that says how to start it.
@@ -355,6 +332,12 @@ impl Events {
 fn with_tag(model: &str) -> String {
     let last = model.rsplit('/').next().unwrap_or(model);
     if last.contains(':') { model.to_owned() } else { format!("{model}:latest") }
+}
+
+fn is_local(base: &str) -> bool {
+    ["http://127.0.0.1:", "http://localhost:", "http://[::1]:"]
+        .iter()
+        .any(|local| base.starts_with(local))
 }
 
 /// Follows the rules of `OLLAMA_HOST`: scheme and port are optional. A server
