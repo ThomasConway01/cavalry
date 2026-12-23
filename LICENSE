@@ -1,21 +1,60 @@
-MIT License
+Cavalry License 1.0
 
-Copyright (c) 2026 Thomas Conway
+Copyright (c) 2026 Thomas Conway. All rights reserved.
 
-Permission is hereby granted, free of charge, to any person obtaining a copy
-of this software and associated documentation files (the "Software"), to deal
-in the Software without restriction, including without limitation the rights
-to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
-copies of the Software, and to permit persons to whom the Software is
-furnished to do so, subject to the following conditions:
+This license covers Cavalry: its source code, programs, documentation and art
+(the "Software"). By using the Software you accept these terms.
 
-The above copyright notice and this permission notice shall be included in all
-copies or substantial portions of the Software.
+1. What you may do
+
+Anyone, including a person, a business or another organization, may, free of
+charge:
+
+  a. download, install and run the Software, for any purpose, including
+     commercial work;
+  b. build the Software from its unchanged source code, for your own use;
+  c. set it up with its settings and options, and run your own relay;
+  d. make copies as needed for the uses above and for backup;
+  e. run it for a client on machines you manage for them, as long as you do not
+     sell the Software itself; and
+  f. read the source code, for example to check what it does.
+
+What the Software produces for you, such as reports and firewall rules, is
+yours to use.
+
+2. What you may not do without explicit written permission
+
+  a. change, adapt, translate or remake the Software, or make any other work
+     based on it;
+  b. repackage, redistribute, republish or mirror it, changed or unchanged,
+     under this name or any other;
+  c. sell, resell, rent, lease or sublicense it, or include it in a product or
+     service that you charge for;
+  d. offer it to others as a hosted or managed service of its own; or
+  e. remove or hide copyright, author or license notices.
+
+Permission must be given in writing by Thomas Conway. Ask through
+https://github.com/ThomasConway01/cavalry.
+
+3. Other rights
+
+No other rights are granted, including any right to use the Cavalry name or
+logo for another product. Rights that the law or the terms of the service
+hosting the source code give you, which cannot be limited by this license, are
+not affected.
+
+Parts of the Software written by others stay under their own licenses.
+
+4. Ending
+
+If you break these terms, your rights under this license end. They come back if
+you stop and fix the breach within 30 days of being told about it.
+
+5. No warranty
 
 THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
 IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
 FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
-AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
-LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
-OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
-SOFTWARE.
+AUTHOR BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN
+ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION
+WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.

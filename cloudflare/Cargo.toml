@@ -7,7 +7,7 @@
 name = "cavalry-relay"
 version = "1.0.0"
 edition = "2024"
-license = "MIT"
+license-file = "../LICENSE"
 publish = false
 description = "A Cavalry relay that runs on Cloudflare"
 

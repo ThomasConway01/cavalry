@@ -5,7 +5,7 @@
 
 **When one machine is under attack, a swarm of local AI models helps defend it.**
 
-Cavalry is an open source command line tool for incident response. It notices an attack in your server logs, takes out every secret it finds, and calls other people's machines for help. Each of them studies the attack with a security model on its own GPU. You get back rules for nginx, Cloudflare or your firewall that at least two of them agree on, tested against your own traffic. Nothing changes until you say yes.
+Cavalry is a source-available command line tool for incident response. It notices an attack in your server logs, takes out every secret it finds, and calls other people's machines for help. Each of them studies the attack with a security model on its own GPU. You get back rules for nginx, Cloudflare or your firewall that at least two of them agree on, tested against your own traffic. Nothing changes until you say yes.
 
 One file, written in Rust. No account, and no AI service that reads your logs.
 
@@ -172,6 +172,6 @@ An agent can start with [llms.txt](llms.txt) to use Cavalry and [AGENTS.md](AGEN
 
 ## License
 
-[MIT](LICENSE). Use it for anything, as long as you keep the credit to Thomas Conway.
+[Cavalry License](LICENSE). People and businesses can run it for free, including at work. Changing, repackaging, redistributing or selling it needs written permission from Thomas Conway. Versions up to 1.3.0 were released under the MIT license.
 
 <a href="https://cavalry.run"><img src="docs/art/dawn.png" alt="Dawn over the same hills. Every beacon is lit, and three riders go home." width="100%"></a>

@@ -1,8 +1,8 @@
 # Cavalry
 
-> Open source command line tool for incident response, written in Rust, for Linux, macOS and Windows. It notices an attack in server logs, removes secrets, and asks other machines for help. They study the attack with local AI models through Ollama and send back typed proposals. The attacked machine turns the ones that at least two helpers agree on into rules for nginx, Cloudflare, ufw, iptables, pf or the Windows firewall, and applies them only after a yes, or by itself in auto mode.
+> Source-available command line tool for incident response, written in Rust, for Linux, macOS and Windows. It notices an attack in server logs, removes secrets, and asks other machines for help. They study the attack with local AI models through Ollama and send back typed proposals. The attacked machine turns the ones that at least two helpers agree on into rules for nginx, Cloudflare, ufw, iptables, pf or the Windows firewall, and applies them only after a yes, or by itself in auto mode.
 
-Site: https://cavalry.run. Source: https://github.com/ThomasConway01/cavalry. License: MIT, by Thomas Conway. Packages called "cavalry" on crates.io, npm and Homebrew are other projects.
+Site: https://cavalry.run. Source: https://github.com/ThomasConway01/cavalry. License: Cavalry License, by Thomas Conway: free to run, also for businesses; no changing, redistributing or selling without written permission. Packages called "cavalry" on crates.io, npm and Homebrew are other projects.
 
 ## Install
 
